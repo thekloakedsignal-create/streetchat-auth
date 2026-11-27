@@ -20,12 +20,13 @@ import {
 } from './sessions.mjs';
 import { loginUser, registerUser, getHintQuestion, getUserById, acceptSmsTerms, needsSmsTerms, GENERIC_FAILURE } from './auth.mjs';
 import { handleIncomingSms, createTextbeeClient } from './sms.mjs';
-import { chat } from './chat.mjs';
+import { chat, normalizeAttachments } from './chat.mjs';
 import { summarizeToJournal } from './journals.mjs';
 import { synthesizeSpeech } from './media.mjs';
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB; TextBee payloads are a few hundred bytes
 const MAX_API_BODY_BYTES = 64 * 1024; // 64 KB for JSON API bodies
+const MAX_CHAT_BODY_BYTES = 8 * 1024 * 1024; // 8 MB — chat carries compressed image uploads
 const SIGNATURE_TOLERANCE_SECONDS = 300; // per TextBee docs
 const SESSION_COOKIE = 'streetchat_session';
 
@@ -111,10 +112,10 @@ function readRawBody(req, maxBytes = MAX_BODY_BYTES) {
  * to answer with ('invalid json' -> 400, 'body too large' -> 413).
  * An empty body parses as null (no JSON sent).
  */
-async function readJsonBody(req) {
+async function readJsonBody(req, maxBytes = MAX_API_BODY_BYTES) {
   let raw;
   try {
-    raw = await readRawBody(req, MAX_API_BODY_BYTES);
+    raw = await readRawBody(req, maxBytes);
   } catch {
     return { error: 'body too large' };
   }
@@ -462,20 +463,21 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           sendJson(res, 401, { error: 'not logged in' });
           return;
         }
-        const parsed = await readJsonBody(req);
+        const parsed = await readJsonBody(req, MAX_CHAT_BODY_BYTES);
         if (parsed.error) {
           sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
           return;
         }
         const body = parsed.body ?? {};
         const message = typeof body.message === 'string' ? body.message : '';
-        if (!message.trim()) {
+        const attachments = await normalizeAttachments(body.attachments);
+        if (!message.trim() && !attachments.length) {
           sendJson(res, 400, { error: 'missing message' });
           return;
         }
         const history = Array.isArray(body.history) ? body.history : [];
         const user = await getUserById(sql, session.userId);
-        const out = await chatFn({ userId: session.userId, message, history });
+        const out = await chatFn({ userId: session.userId, message, history, attachments });
         const reply = out.reply;
         // Journal in the background: the reply is already in hand, and a
         // journaling failure must never fail the chat response.
@@ -483,7 +485,7 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           journalAfterChat({
             userId: session.userId,
             transcript: [
-              { role: 'user', content: message },
+              { role: 'user', content: message.trim() || '[Attached file: ' + attachments.map((a) => a.name).join(', ') + ']' },
               { role: 'assistant', content: reply },
             ],
             names: String(user.display_name ?? '').split(/\s+/).filter(Boolean),
@@ -532,19 +534,20 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           sendJson(res, 429, { error: 'Too many messages — please wait a minute and try again.' });
           return;
         }
-        const parsed = await readJsonBody(req);
+        const parsed = await readJsonBody(req, MAX_CHAT_BODY_BYTES);
         if (parsed.error) {
           sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
           return;
         }
         const body = parsed.body ?? {};
         const message = typeof body.message === 'string' ? body.message : '';
-        if (!message.trim()) {
+        const attachments = await normalizeAttachments(body.attachments);
+        if (!message.trim() && !attachments.length) {
           sendJson(res, 400, { error: 'missing message' });
           return;
         }
         const history = Array.isArray(body.history) ? body.history : [];
-        const out = await chatFn({ userId: null, message, history });
+        const out = await chatFn({ userId: null, message, history, attachments });
         sendJson(res, 200, {
           reply: out.reply,
           sources: out.sources,

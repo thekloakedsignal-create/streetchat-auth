@@ -251,6 +251,17 @@
       .in-ask .mic-btn svg{width:24px; height:24px; display:block}
       .in-ask .mic-btn.active{background:var(--magenta); color:#fff}
       .in-ask .mic-btn.listening{background:var(--magenta); color:#fff}
+      /* Small language toggle at the top of the menu (drawer), once logged in. */
+      .drawer-lang:not([hidden]){display:flex; justify-content:flex-start; padding:10px 14px 2px}
+      .drawer-lang .seg button{padding:6px 12px; min-height:36px; font-size:.88rem}
+      /* Theme button: icon only, small square — the wide label overflowed the bar. */
+      .bar-btn.theme-btn{padding:9px 0; width:44px; min-width:44px; text-align:center; font-size:1.05rem}
+      /* Upload button beside the mic, same square shape. */
+      .in-ask .attach-btn{align-self:flex-end; background:transparent; border:2px solid var(--magenta); color:var(--accent-ink); padding:0; width:48px; height:48px; min-height:48px; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; cursor:pointer; font-size:1.25rem}
+      .attach-row:not([hidden]){display:flex; flex-wrap:wrap; gap:6px; margin-top:10px}
+      .attach-chip{display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); background:var(--surface); color:var(--ink); padding:6px 8px; font-size:.85rem; max-width:100%}
+      .attach-chip span{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:180px}
+      .attach-chip button{border:0; background:transparent; color:var(--ink); cursor:pointer; font-size:1rem; padding:0 2px}
       .voice-panel{border:2px solid var(--magenta); background:var(--surface); padding:14px; margin-top:12px}
       .voice-panel[hidden]{display:none}
       .voice-panel-head{display:flex; align-items:center; gap:10px}
@@ -695,7 +706,7 @@
       <div class="in-bar">
         <button class="bar-btn menu-btn" id="menuBtn" type="button" aria-label="Open menu" aria-expanded="false"><span class="burger" aria-hidden="true"><i></i><i></i><i></i></span> Menu</button>
         <div class="in-title"><span>OC</span> StreetChat</div>
-        <button class="bar-btn" id="themeBtn" type="button" aria-label="Switch between light and dark mode">🌙 Dark</button>
+        <button class="bar-btn theme-btn" id="themeBtn" type="button" aria-label="Switch between light and dark mode">🌙</button>
         <button class="bar-btn" id="backBtn" type="button" data-i18n="home">← Home</button>
       </div>
       <!-- Drawer -->
@@ -706,6 +717,7 @@
           <div><h3 data-i18n="drawerTitle">Your StreetChat</h3></div>
           <button class="drawer-close" id="drawerClose" type="button" aria-label="Close menu">✕</button>
         </div>
+        <div class="drawer-lang" id="drawerLang" hidden><div class="seg" role="group" aria-label="Language / Idioma"><button type="button" data-lang-btn="en" class="active">EN</button><button type="button" data-lang-btn="es">ES</button></div></div>
         <nav class="drawer-nav" id="drawerNav">
           <button class="nav-item active" type="button" data-view="chat"><span class="nav-icon">💬</span><span class="nav-text"><b>Ask StreetChat</b></span></button>
           <button class="nav-item" type="button" data-view="starred"><span class="nav-icon">★</span><span class="nav-text"><b>Starred</b></span></button>
@@ -735,7 +747,6 @@
             <p class="muted" data-i18n="voiceHint">Pick the voice that reads answers out loud — then tap “Tap to talk” and say your question, or tap Listen on any answer.</p>
             <div class="vp-row">
               <div><span class="pref-label" data-i18n="voice">Voice</span><div class="seg" role="group" aria-label="Voice / Voz" style="margin-top:6px"><button type="button" data-voice-btn="one" class="active" data-i18n="voice1">Voice 1</button><button type="button" data-voice-btn="two" data-i18n="voice2">Voice 2</button></div></div>
-              <div><span class="pref-label" data-i18n="language">Language</span><div class="seg" role="group" aria-label="Language / Idioma" style="margin-top:6px"><button type="button" data-lang-btn="en" class="active">English</button><button type="button" data-lang-btn="es">Español</button></div></div>
             </div>
             <div class="vp-row">
               <button class="btn" id="talkBtn" type="button" data-i18n="tapTalk">🎤 Tap to talk</button>
@@ -744,9 +755,12 @@
             </div>
             <p class="voice-status" id="voiceStatus" role="status"></p>
           </div>
+          <div class="attach-row" id="attachRow" hidden></div>
           <form class="in-ask" id="insideAsk">
             <label for="insideInput" style="position:absolute;left:-9999px;">Ask StreetChat</label>
             <textarea id="insideInput" rows="1" placeholder="Ask StreetChat..."></textarea>
+            <button class="attach-btn" id="attachBtn" type="button" aria-label="Attach a document or photo">📎</button>
+            <input type="file" id="attachInput" accept="image/*,.pdf,.txt,.md,.csv" multiple hidden>
             <button class="mic-btn" id="micBtn" type="button" aria-label="Voice mode — microphone" aria-expanded="false" aria-controls="voicePanel"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="0" stroke="currentColor" stroke-width="2"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></svg></button>
             <button type="submit">Send</button>
           </form>
@@ -813,7 +827,6 @@
           <div class="card"><h3 data-i18n="voiceTitle">Voice, in and out — English &amp; Spanish</h3>
             <p class="muted" data-i18n="voiceBody">Pick your voice and language. Both voices speak English and Spanish. The voices are HeyGen Voice Turbo, made by the StreetChat server when you tap Listen (free right now; about $4 per million characters after the free period). If the server can't be reached, your phone's built-in voice reads it instead — that one sounds more robotic. Listening (speech-to-text) is Groq Whisper, free tier.</p>
             <div class="row" style="margin-top:12px; align-items:end">
-              <div><span class="pref-label" data-i18n="language">Language</span><div class="seg" role="group" aria-label="Language / Idioma" style="margin-top:6px"><button type="button" data-lang-btn="en" class="active">English</button><button type="button" data-lang-btn="es">Español</button></div></div>
               <div><span class="pref-label" data-i18n="voice">Voice</span><div class="seg" role="group" aria-label="Voice / Voz" style="margin-top:6px"><button type="button" data-voice-btn="one" class="active" data-i18n="voice1">Voice 1</button><button type="button" data-voice-btn="two" data-i18n="voice2">Voice 2</button></div></div>
             </div>
             <div class="row" style="margin-top:12px"><button class="btn ghost small" id="speakBtn" type="button" data-i18n="hearSample">▶ Hear a sample</button><button class="btn ghost small" id="stopSpeakBtn" type="button" data-i18n="stop">Stop</button></div>
@@ -1008,7 +1021,7 @@
 
         function systemDark(){ return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches; }
         function currentDark(){ var t=root.getAttribute('data-theme'); if(t==='dark')return true; if(t==='light')return false; return systemDark(); }
-        function paintThemeBtn(){ var es=(typeof currentLang!=='undefined' && currentLang==='es'); themeBtn.textContent = currentDark() ? (es?'☀️ Claro':'☀️ Light') : (es?'🌙 Oscuro':'🌙 Dark'); }
+        function paintThemeBtn(){ themeBtn.textContent = currentDark() ? '☀️' : '🌙'; }
         themeBtn.addEventListener('click', function(){ root.setAttribute('data-theme', currentDark()?'light':'dark'); paintThemeBtn(); });
         if(!root.getAttribute('data-theme')) root.setAttribute('data-theme','dark');
         paintThemeBtn();
@@ -1022,7 +1035,7 @@
         /* ===== Drawer & view switching ===== */
         var drawer=document.getElementById('drawer'), backdrop=document.getElementById('drawerBackdrop'), menuBtn=document.getElementById('menuBtn');
         var viewNames=['chat','starred','studio','journal','goals','contacts','calendar'];
-        function openDrawer(){ drawer.classList.add('open'); backdrop.classList.add('open'); drawer.setAttribute('aria-hidden','false'); menuBtn.setAttribute('aria-expanded','true'); }
+        function openDrawer(){ drawer.classList.add('open'); backdrop.classList.add('open'); drawer.setAttribute('aria-hidden','false'); menuBtn.setAttribute('aria-expanded','true'); var dl=document.getElementById('drawerLang'); if(dl) dl.hidden = !signedIn; }
         function closeDrawer(){ drawer.classList.remove('open'); backdrop.classList.remove('open'); drawer.setAttribute('aria-hidden','true'); menuBtn.setAttribute('aria-expanded','false'); }
         menuBtn.addEventListener('click', openDrawer);
         document.getElementById('drawerClose').addEventListener('click', closeDrawer);
@@ -1239,13 +1252,72 @@
         function addMsg(text, who){ var d=document.createElement('div'); d.className='msg '+who; d.textContent=text; if(who==='bot'){ var br=document.createElement('br'); var lb=document.createElement('button'); lb.type='button'; lb.className='listen-btn'; lb.textContent=STR[currentLang].listen; lb.setAttribute('aria-label', STR[currentLang].listen); lb.addEventListener('click', function(){ speakText(text); }); d.appendChild(br); d.appendChild(lb); } chatLog.appendChild(d); d.scrollIntoView({block:'nearest'}); return d; }
         function finishBotMsg(d, text){ d.textContent=text; var br=document.createElement('br'); var lb=document.createElement('button'); lb.type='button'; lb.className='listen-btn'; lb.textContent=STR[currentLang].listen; lb.setAttribute('aria-label', STR[currentLang].listen); lb.addEventListener('click', function(){ speakText(text); }); d.appendChild(br); d.appendChild(lb); d.scrollIntoView({block:'nearest'}); }
         var chatHistory=[];
-        function ask(q){
-          q=(q||'').trim(); if(!q)return;
-          addMsg(q,'user');
+        var pendingAttachments=[];
+        var attachInput=document.getElementById('attachInput');
+        var attachRow=document.getElementById('attachRow');
+        function renderAttachRow(){
+          if(!attachRow) return;
+          attachRow.innerHTML='';
+          if(!pendingAttachments.length){ attachRow.hidden=true; return; }
+          attachRow.hidden=false;
+          pendingAttachments.forEach(function(a, idx){
+            var chip=document.createElement('span'); chip.className='attach-chip';
+            var nm=document.createElement('span'); nm.textContent='📎 '+a.name; chip.appendChild(nm);
+            var rm=document.createElement('button'); rm.type='button'; rm.textContent='✕'; rm.setAttribute('aria-label','Remove '+a.name);
+            rm.addEventListener('click', function(){ pendingAttachments.splice(idx,1); renderAttachRow(); });
+            chip.appendChild(rm); attachRow.appendChild(chip);
+          });
+        }
+        function fileToImageDataUrl(file){
+          return new Promise(function(resolve, reject){
+            var img=new Image(); var url=URL.createObjectURL(file);
+            img.onload=function(){
+              try{
+                var max=1024, w=img.naturalWidth, h=img.naturalHeight;
+                var scale=Math.min(1, max/Math.max(w,h));
+                var cv=document.createElement('canvas');
+                cv.width=Math.max(1, Math.round(w*scale)); cv.height=Math.max(1, Math.round(h*scale));
+                cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+                URL.revokeObjectURL(url); resolve(cv.toDataURL('image/jpeg', 0.8));
+              }catch(e){ URL.revokeObjectURL(url); reject(e); }
+            };
+            img.onerror=function(){ URL.revokeObjectURL(url); reject(new Error('could not read image')); };
+            img.src=url;
+          });
+        }
+        function readFileAsText(file){ return new Promise(function(resolve, reject){ var r=new FileReader(); r.onload=function(){ resolve(String(r.result||'')); }; r.onerror=function(){ reject(new Error('could not read file')); }; r.readAsText(file); }); }
+        function readFileAsDataUrl(file){ return new Promise(function(resolve, reject){ var r=new FileReader(); r.onload=function(){ resolve(String(r.result||'')); }; r.onerror=function(){ reject(new Error('could not read file')); }; r.readAsDataURL(file); }); }
+        document.getElementById('attachBtn').addEventListener('click', function(){ if(attachInput) attachInput.click(); });
+        if(attachInput) attachInput.addEventListener('change', function(){
+          var files=Array.prototype.slice.call(attachInput.files||[]);
+          attachInput.value='';
+          if(!files.length) return;
+          var slots=Math.max(0, 3-pendingAttachments.length);
+          var todo=files.slice(0, slots);
+          var done=0;
+          function tick(){ done++; if(done===todo.length) renderAttachRow(); }
+          todo.forEach(function(file){
+            var limit=/^image\//.test(file.type||'') ? 10*1024*1024 : 5*1024*1024;
+            if(file.size>limit){ addMsg('That file was too big to send — photos up to 10 MB, documents up to 5 MB.','bot'); tick(); return; }
+            var isImg=/^image\//.test(file.type||'');
+            var isPdf=/pdf$/i.test(file.type||'') || /\.pdf$/i.test(file.name||'');
+            var isText=/^text\//.test(file.type||'') || /\.(txt|md|csv)$/i.test(file.name||'');
+            var p;
+            if(isImg) p=fileToImageDataUrl(file).then(function(u){ return {kind:'image', name:file.name, dataUrl:u}; });
+            else if(isPdf) p=readFileAsDataUrl(file).then(function(u){ return {kind:'pdf', name:file.name, dataUrl:u}; });
+            else if(isText) p=readFileAsText(file).then(function(t){ return {kind:'text', name:file.name, text:t}; });
+            else p=Promise.resolve(null);
+            p.then(function(att){ if(att) pendingAttachments.push(att); tick(); }).catch(function(){ tick(); });
+          });
+          if(!todo.length) renderAttachRow();
+        });
+        function ask(q, atts){
+          q=(q||'').trim(); atts=(atts||[]).slice(0,3); if(!q && !atts.length) return;
+          var shown=q; if(atts.length){ var names=atts.map(function(a){ return a.name; }).join(', '); shown=(q ? ('📎 '+names+'\n'+q) : ('📎 '+names)); } addMsg(shown,'user');
           var history=chatHistory.slice(-20);
-          chatHistory.push({role:'user', content:q}); if(chatHistory.length>20) chatHistory=chatHistory.slice(-20);
+          chatHistory.push({role:'user', content:shown}); if(chatHistory.length>20) chatHistory=chatHistory.slice(-20);
           var pending=addMsg(WAKE_TEXT,'bot');
-          apiPost(anonMode ? '/api/chat-anon' : '/api/chat', {message:q, history:history}).then(function(r){
+          var payload={message:q, history:history}; if(atts.length) payload.attachments=atts; apiPost(anonMode ? '/api/chat-anon' : '/api/chat', payload).then(function(r){
             var reply=null;
             if(r.reached && r.ok && r.data && typeof r.data.reply==='string' && r.data.reply) reply=r.data.reply;
             if(reply===null) reply=answerFor(q);
@@ -1304,7 +1376,7 @@
         var landingInput=document.getElementById('landingInput');
         document.getElementById('landingAsk').addEventListener('submit', function(e){ e.preventDefault(); var q=landingInput.value.trim(); landingInput.value=''; enterChatFromLanding(q); });
         landingInput.addEventListener('keydown', function(e){ if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); document.getElementById('landingAsk').requestSubmit(); } });
-        document.getElementById('insideAsk').addEventListener('submit', function(e){ e.preventDefault(); ask(insideInput.value); insideInput.value=''; insideInput.focus(); });
+        document.getElementById('insideAsk').addEventListener('submit', function(e){ e.preventDefault(); ask(insideInput.value, pendingAttachments); pendingAttachments=[]; renderAttachRow(); insideInput.value=''; insideInput.focus(); });
 
         var dlg=document.getElementById('loginDlg'), loginNote=document.getElementById('loginNote');
         document.getElementById('loginBtn').addEventListener('click', function(){ loginNote.textContent=''; if(typeof dlg.showModal==='function') dlg.showModal(); });

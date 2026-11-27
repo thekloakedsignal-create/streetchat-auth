@@ -46,9 +46,50 @@ import { getJournalContext } from './journals.mjs';
 import { getFeatherlessModel, invokeWithRetries } from './model.mjs';
 import { getUserById } from './auth.mjs';
 import { neon } from '@neondatabase/serverless';
+import { PDFParse } from 'pdf-parse';
 
 function getEnv(overrides) {
   return { ...loadEnv(), ...(overrides ?? {}) };
+}
+
+// --- Attachments (upload button) ----------------------------------------
+// Raw client attachments -> the normalized form buildChatPrompt expects:
+//   { kind: 'image', dataUrl, name } — sent to the model as vision
+//   { kind: 'text', text, name }   — rides in the prompt context
+// The model is vision-capable, so images go straight to it; PDFs are
+// extracted to text here (pdf-parse) so the model reads the document.
+// Anything else (bad kind, oversize, unreadable PDF) is dropped, never
+// an error — the turn still answers from the message alone.
+const MAX_ATTACHMENTS = 3;
+const MAX_ATTACH_IMAGE_DATA_URL = 2 * 1024 * 1024; // ~2 MB data URL
+const MAX_ATTACH_PDF_BYTES = 5 * 1024 * 1024; // 5 MB PDF
+const MAX_ATTACH_TEXT_CHARS = 20000;
+export async function normalizeAttachments(raw) {
+  const list = Array.isArray(raw) ? raw : [];
+  const out = [];
+  for (const a of list.slice(0, MAX_ATTACHMENTS)) {
+    if (!a || typeof a !== 'object') continue;
+    const name = typeof a.name === 'string' ? a.name.slice(0, 120) : 'file';
+    if (a.kind === 'image' && typeof a.dataUrl === 'string' && a.dataUrl.startsWith('data:image/') && a.dataUrl.length <= MAX_ATTACH_IMAGE_DATA_URL) {
+      out.push({ kind: 'image', dataUrl: a.dataUrl, name });
+    } else if (a.kind === 'text' && typeof a.text === 'string' && a.text.trim()) {
+      out.push({ kind: 'text', text: a.text.slice(0, MAX_ATTACH_TEXT_CHARS), name });
+    } else if (a.kind === 'pdf' && typeof a.dataUrl === 'string' && a.dataUrl.startsWith('data:application/pdf')) {
+      try {
+        const b64 = a.dataUrl.split(',')[1] || '';
+        const buf = Buffer.from(b64, 'base64');
+        if (buf.length > MAX_ATTACH_PDF_BYTES) continue;
+        const parser = new PDFParse({ data: buf });
+        const parsed = await parser.getText();
+        await parser.destroy();
+        const text = String(parsed.text || '').trim();
+        if (text) out.push({ kind: 'text', text: text.slice(0, MAX_ATTACH_TEXT_CHARS), name });
+      } catch {
+        // Unreadable PDF — drop it; the turn still answers from the message.
+      }
+    }
+  }
+  return out;
 }
 
 // Gate + retrieval + journals for one turn, shared by chat() and
@@ -56,7 +97,11 @@ function getEnv(overrides) {
 // the gate skipped retrieval (plain conversation — no RAG, no Tavily).
 // The gate's message embedding is reused for the RAG search and the
 // journals, so a retrieving turn embeds the message once.
-async function gatherContext({ message, topK, category, userId, envObj }) {
+async function gatherContext({ message, topK, category, userId, envObj, forceSkipRetrieval = false }) {
+  if (forceSkipRetrieval) {
+    const journals = await getJournalContext({ userId, queryText: message, limit: 3, env: envObj });
+    return { gate: { retrieve: false, reason: 'attachment-only' }, rag: null, journals };
+  }
   const gate = await needsRetrieval(message, { env: envObj });
   if (!gate.retrieve) {
     const journals = await getJournalContext({
@@ -83,7 +128,7 @@ async function gatherContext({ message, topK, category, userId, envObj }) {
   return { gate, rag, journals };
 }
 
-function promptFor({ user, journals, rag, history, userFacts, message, gate }) {
+function promptFor({ user, journals, rag, history, userFacts, message, gate, attachments = [] }) {
   return buildChatPrompt({
     user,
     journalUser: journals.personal,
@@ -96,6 +141,7 @@ function promptFor({ user, journals, rag, history, userFacts, message, gate }) {
     paidFallbackNote: rag ? rag.paidFallbackNote : null,
     live: rag ? rag.live : null,
     retrievalSkipped: !gate.retrieve,
+    attachments,
   });
 }
 
@@ -272,8 +318,19 @@ export function verifyPhoneNumbers(reply, chunks) {
  *   retrieval (plain conversation); gate carries the reason + scores;
  *   live carries the Tavily/re-fetch summary when retrieval ran.
  */
-export async function chat({ userId = null, message, history = [], topK = 8, category = null, userFacts = null, env = null } = {}) {
-  if (!message || !String(message).trim()) throw new Error('chat: message is required.');
+export async function chat({ userId = null, message, history = [], topK = 8, category = null, userFacts = null, env = null, attachments = [] } = {}) {
+  // attachments: already-normalized by normalizeAttachments() (the
+  // webhook does that); anything not in that shape is dropped here.
+  const atts = (Array.isArray(attachments) ? attachments : []).filter(
+    (a) => a && ((a.kind === 'image' && typeof a.dataUrl === 'string' && a.dataUrl.startsWith('data:image/')) || (a.kind === 'text' && typeof a.text === 'string' && a.text.trim())),
+  );
+  let effectiveMessage = message;
+  let forceSkipRetrieval = false;
+  if ((!message || !String(message).trim()) && atts.length) {
+    effectiveMessage = 'I attached a file. Tell me what it shows and what I should know about it.';
+    forceSkipRetrieval = true;
+  }
+  if (!effectiveMessage || !String(effectiveMessage).trim()) throw new Error('chat: message is required.');
   const envObj = getEnv(env);
 
   // Fail fast on the model before spending a gateway call on retrieval.
@@ -285,9 +342,9 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
     user = await getUserById(sql, userId);
   }
 
-  const { gate, rag, journals } = await gatherContext({ message, topK, category, userId, envObj });
+  const { gate, rag, journals } = await gatherContext({ message: effectiveMessage, topK, category, userId, envObj, forceSkipRetrieval });
 
-  const messages = promptFor({ user, journals, rag, history, userFacts, message, gate });
+  const messages = promptFor({ user, journals, rag, history, userFacts, message: effectiveMessage, gate, attachments: atts });
 
   const res = await invokeWithRetries(model, messages);
   let reply = replyText(res);

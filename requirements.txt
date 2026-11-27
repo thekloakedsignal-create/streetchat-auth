@@ -1,0 +1,7 @@
+# RAG OC Unhoused — Python dependencies
+# scrape.py and the dry-run chunker use the standard library only.
+# psycopg is needed only for loading into Neon / querying.
+psycopg[binary]>=3.2
+# Optional: PDF text extraction in scrape.py (only for .pdf sources).
+# Without it, PDFs are saved raw and recorded as pdf_unparsed.
+pypdf>=5.0

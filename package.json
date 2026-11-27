@@ -1,0 +1,10 @@
+{
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1178.0",
+    "@neon/config": "^1.14.8",
+    "@neon/env": "^2.1.11",
+    "@neondatabase/serverless": "^1.2.1",
+    "@smithy/node-http-handler": "^4.14.2",
+    "argon2": "^0.45.2"
+  }
+}

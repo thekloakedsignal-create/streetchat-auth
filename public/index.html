@@ -266,6 +266,9 @@
       .peer-status{margin:6px 0 0; font-size:.9rem; color:var(--muted)}
       .peer-item{border:1px solid var(--line); padding:10px; margin-top:8px}
       .peer-item p{margin:4px 0; white-space:pre-wrap}
+      .pass-row{display:flex; gap:6px; align-items:stretch}
+      .pass-row input{flex:1; min-width:0; width:auto}
+      .pass-eye{width:48px; flex:none; border:1.5px solid var(--line); background:var(--surface); color:var(--ink); font-size:1.25rem; cursor:pointer; padding:0}
       .voice-panel{border:2px solid var(--magenta); background:var(--surface); padding:14px; margin-top:12px}
       .voice-panel[hidden]{display:none}
       .voice-panel-head{display:flex; align-items:center; gap:10px}
@@ -385,7 +388,7 @@
         <form id="createForm" novalidate>
           <section class="create-step" data-step="1" aria-labelledby="cs1Title">
             <h3 id="cs1Title">Your name</h3>
-            <p>Your username will be your first and last name. No email or phone needed to sign up.</p>
+            <p>Your username will be your first and last name, with a space between them — like Rose Loops.</p>
             <label for="regFirst">First name</label>
             <input id="regFirst" type="text" autocomplete="given-name" placeholder="First name" />
             <label for="regLast">Last name</label>
@@ -400,10 +403,10 @@
             <p>Ideas to help you pick one:</p>
             <ul class="suggest-list"><li>The name of a first kiss</li><li>A dream vacation</li><li>A guilty pleasure</li><li>A line from a favorite song</li><li>A place only you know</li></ul>
             <label for="regPhrase">Your secret phrase (8–20 characters)</label>
-            <input id="regPhrase" type="password" autocomplete="new-password" placeholder="Your secret phrase" maxlength="40" />
+            <div class="pass-row"><input id="regPhrase" type="password" autocomplete="new-password" placeholder="Your secret phrase" maxlength="40" /><button class="pass-eye" type="button" data-for="regPhrase" aria-label="Show phrase" aria-pressed="false">👁</button></div>
             <p class="create-note" id="phraseMsg" role="status" aria-live="polite"></p>
             <label for="regPhrase2">Type your phrase again</label>
-            <input id="regPhrase2" type="password" autocomplete="new-password" placeholder="Same phrase again" maxlength="40" />
+            <div class="pass-row"><input id="regPhrase2" type="password" autocomplete="new-password" placeholder="Same phrase again" maxlength="40" /><button class="pass-eye" type="button" data-for="regPhrase2" aria-label="Show phrase" aria-pressed="false">👁</button></div>
             <p class="create-note" id="note2" role="status"></p>
             <div class="create-nav"><button class="land-btn secondary-btn" type="button" data-create-back="1">Back</button><button class="land-btn" type="button" data-create-next="3">Continue</button></div>
           </section>
@@ -952,14 +955,14 @@
     <!-- LOGIN -->
     <dialog id="loginDlg" aria-labelledby="loginTitle">
       <h2 id="loginTitle">Log in</h2>
-      <p>Your username is your first and last name. Your password is a phrase only you would pick — no email or phone needed.</p>
+      <p>Your username is your first and last name, with a space between them — like Rose Loops, not RoseLoops. Your password is a phrase only you would pick — no email or phone needed.</p>
       <form id="loginForm" method="dialog">
-        <label for="loginName">Username</label><input id="loginName" type="text" autocomplete="username" placeholder="First Last" />
-        <label for="loginPhrase">Your phrase</label><input id="loginPhrase" type="password" autocomplete="current-password" placeholder="Your memorable phrase" />
+        <label for="loginName">Username — first and last name, with a space</label><input id="loginName" type="text" autocomplete="username" placeholder="First Last" />
+        <label for="loginPhrase">Your phrase</label><div class="pass-row"><input id="loginPhrase" type="password" autocomplete="current-password" placeholder="Your memorable phrase" /><button class="pass-eye" type="button" data-for="loginPhrase" aria-label="Show phrase" aria-pressed="false">👁</button></div>
         <p class="form-note" id="loginNote" role="status"></p>
         <button class="forgot-link" type="button" id="forgotBtn">Forgot your phrase?</button>
         <div id="forgotPanel" hidden>
-          <label for="forgotName">Your username (first and last name)</label>
+          <label for="forgotName">Your username (first and last name, with a space)</label>
           <input id="forgotName" type="text" autocomplete="username" placeholder="First Last" />
           <p class="form-note" id="forgotNote" role="status"></p>
           <div class="dlg-actions"><button class="dlg-go" type="button" id="forgotGo">Show my hint question</button></div>
@@ -1147,6 +1150,20 @@
         function reviewPeerItem(id, action){
           apiPost('/api/peer-advice/review', {id:id, action:action}).then(function(){ loadPeerModeration(); });
         }
+
+        /* ===== Show / hide passphrase (eye) ===== */
+        document.querySelectorAll('.pass-eye').forEach(function(btn){
+          btn.addEventListener('click', function(){
+            var input=document.getElementById(btn.getAttribute('data-for'));
+            if(!input) return;
+            var show = input.type==='password';
+            input.type = show ? 'text' : 'password';
+            btn.textContent = show ? '\u{1F648}' : '\u{1F441}';
+            btn.setAttribute('aria-label', show ? 'Hide phrase' : 'Show phrase');
+            btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+            input.focus();
+          });
+        });
 
         /* ===== Language & Voice (English / Español · Voice 1 / Voice 2) ===== */
         var currentLang='en', currentVoice='1';

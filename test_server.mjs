@@ -52,12 +52,22 @@ const stubSummarize = async ({ userId }) => {
   });
   return { personal: entry, general: null, generalSkippedReason: 'stubbed — no model call' };
 };
+// Stubbed speech boundary — no live OpenRouter call in this test. The stub
+// returns fake PCM bytes so the route's raw-audio response is verified.
+let lastSpeakArgs = null;
+let speakShouldFail = false;
+const stubSpeak = async (args) => {
+  lastSpeakArgs = args;
+  if (speakShouldFail) throw new Error('stubbed provider failure');
+  return { audio: Buffer.from([0, 1, 2, 3, 4, 5]), contentType: 'audio/pcm', model: 'stub', voice: args.voice, language: args.language };
+};
 const server = createServer({
   sql,
   sendSms: async (to, message) => { sent.push({ to, message }); return { ok: true, batchId: 'test-batch' }; },
   webhookSecret: env.TEXTBEE_WEBHOOK_SECRET,
   chatFn: stubChat,
   summarizeFn: stubSummarize,
+  speakFn: stubSpeak,
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
@@ -75,7 +85,7 @@ async function req(method, path, { body = undefined, cookie = null, rawBody = nu
   const text = await res.text();
   let json = null;
   try { json = JSON.parse(text); } catch { /* non-JSON body */ }
-  return { status: res.status, json, text, setCookie: res.headers.get('set-cookie') };
+  return { status: res.status, json, text, setCookie: res.headers.get('set-cookie'), contentType: res.headers.get('content-type') };
 }
 
 let userId = null;
@@ -170,6 +180,27 @@ try {
   }
   check('journal: at least 1 personal entry written after the stubbed chat', journalCount >= 1,
     `count=${journalCount} after ${Date.now() - journalStart}ms`);
+
+  // --- /api/tts: session required, input validation, raw audio out ---
+  const ttsAnon = await req('POST', '/api/tts', { body: { text: 'hello' } });
+  check('POST /api/tts without cookie -> 401', ttsAnon.status === 401, `status=${ttsAnon.status}`);
+  const ttsNoText = await req('POST', '/api/tts', { cookie, body: {} });
+  check('POST /api/tts missing text -> 400', ttsNoText.status === 400, `status=${ttsNoText.status}`);
+  const ttsRes = await req('POST', '/api/tts', { cookie, body: { text: 'Hello there', voice: 'voice2', language: 'es' } });
+  check('POST /api/tts returns 200 raw audio (not JSON)',
+    ttsRes.status === 200 && ttsRes.json === null && ttsRes.text.length === 6
+    && String(ttsRes.contentType ?? '').startsWith('audio/pcm'),
+    `status=${ttsRes.status} content-type=${ttsRes.contentType} body=${ttsRes.text.slice(0, 120)}`);
+  check('stub speak received the right userId, text, voice, language',
+    lastSpeakArgs?.userId === userId && lastSpeakArgs?.text === 'Hello there'
+    && lastSpeakArgs?.voice === 'voice2' && lastSpeakArgs?.language === 'es',
+    JSON.stringify(lastSpeakArgs));
+  speakShouldFail = true;
+  const ttsFail = await req('POST', '/api/tts', { cookie, body: { text: 'Hello there' } });
+  check('POST /api/tts provider failure -> 502 JSON error (page falls back)',
+    ttsFail.status === 502 && typeof ttsFail.json?.error === 'string',
+    `status=${ttsFail.status} body=${ttsFail.text.slice(0, 120)}`);
+  speakShouldFail = false;
 
   // --- Bad phrase -> 401 with the exact generic message ---
   const badLogin = await req('POST', '/api/auth/login', {

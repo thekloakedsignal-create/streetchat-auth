@@ -22,6 +22,7 @@ import { loginUser, registerUser, getHintQuestion, getUserById, GENERIC_FAILURE 
 import { handleIncomingSms, createTextbeeClient } from './sms.mjs';
 import { chat } from './chat.mjs';
 import { summarizeToJournal } from './journals.mjs';
+import { synthesizeSpeech } from './media.mjs';
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB; TextBee payloads are a few hundred bytes
 const MAX_API_BODY_BYTES = 64 * 1024; // 64 KB for JSON API bodies
@@ -188,7 +189,7 @@ function journalAfterChat({ userId, transcript, names, summarizeFn = summarizeTo
  *     `summarizeToJournal` from journals.mjs); injected so tests can stub
  *     the model call in the journaling hook.
  */
-export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summarizeFn = summarizeToJournal }) {
+export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summarizeFn = summarizeToJournal, speakFn = synthesizeSpeech }) {
   const server = http.createServer(async (req, res) => {
     try {
       // CORS: the landing page runs on a different origin than this API, so
@@ -468,6 +469,44 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           topSimilarity: out.topSimilarity,
           unverifiedNumbers: out.unverifiedNumbers,
         });
+        return;
+      }
+
+      // --- Text-to-speech: POST /api/tts {text, voice, language} ---
+      // Logged-in web users only. Speaks with the server's OpenRouter voices
+      // (Voice 1 / Voice 2) — the page's Listen buttons call this first and
+      // only fall back to the phone's built-in voice when it fails.
+      // Success returns RAW AUDIO bytes (audio/pcm from HeyGen, audio/mpeg
+      // from the fallback), never JSON, so the page can play it directly.
+      // Any JSON error means "use the built-in voice instead".
+      if (req.method === 'POST' && url.pathname === '/api/tts') {
+        const session = await getWebSession(sql, req);
+        if (!session) {
+          sendJson(res, 401, { error: 'not logged in' });
+          return;
+        }
+        const parsed = await readJsonBody(req);
+        if (parsed.error) {
+          sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
+          return;
+        }
+        const body = parsed.body ?? {};
+        const text = typeof body.text === 'string' ? body.text : '';
+        if (!text.trim()) {
+          sendJson(res, 400, { error: 'missing text' });
+          return;
+        }
+        const voice = body.voice === 'voice2' ? 'voice2' : 'voice1';
+        const language = body.language === 'es' ? 'es' : 'en';
+        let out;
+        try {
+          out = await speakFn({ sql, userId: session.userId, text, voice, language });
+        } catch {
+          sendJson(res, 502, { error: 'Could not make speech right now.' });
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': out.contentType, 'Content-Length': out.audio.length });
+        res.end(out.audio);
         return;
       }
 

@@ -13,7 +13,9 @@ export function loadEnv(file = '.env.local') {
   try {
     raw = fs.readFileSync(p, 'utf8');
   } catch {
-    return env;
+    // No file (e.g. on Render, where vars come from the environment):
+    // still return process.env so hosted deploys work.
+    return { ...process.env };
   }
   for (const line of raw.split('\n')) {
     const trimmed = line.trim();

@@ -43,7 +43,7 @@ import { retrieveRagWithLive } from './live.mjs';
 import { needsRetrieval } from './gate.mjs';
 import { buildChatPrompt } from './prompt.mjs';
 import { getJournalContext } from './journals.mjs';
-import { getFeatherlessModel } from './model.mjs';
+import { getFeatherlessModel, invokeWithRetries } from './model.mjs';
 import { getUserById } from './auth.mjs';
 import { neon } from '@neondatabase/serverless';
 
@@ -289,7 +289,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
 
   const messages = promptFor({ user, journals, rag, history, userFacts, message, gate });
 
-  const res = await model.invoke(messages);
+  const res = await invokeWithRetries(model, messages);
   let reply = replyText(res);
   let retries = 0;
   let thinkingOnly = isThinkingOnly(reply);
@@ -300,7 +300,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
   // serving a non-answer.
   if (thinkingOnly) {
     const retryModel = getFeatherlessModel(envObj, { temperature: 0.7 });
-    const retryRes = await retryModel.invoke(messages);
+    const retryRes = await invokeWithRetries(retryModel, messages);
     const retryReply = replyText(retryRes);
     retries = 1;
     if (!isThinkingOnly(retryReply)) {

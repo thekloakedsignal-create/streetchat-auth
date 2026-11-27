@@ -29,6 +29,7 @@ import {
   addAppointment,
   deleteAppointment,
 } from './menu.mjs';
+import { writeJournalEntry } from './journals.mjs';
 
 const RESOURCES = new Set(['stars', 'goals', 'contacts', 'appointments', 'journal']);
 
@@ -214,6 +215,11 @@ export async function handleMenuApi({ sql, session, method, pathname, body }) {
     }
 
     // --- Journal (personal entries only) -----------------------------------
+    // POST writes the person's own entry AND embeds it, so it enters the
+    // model memory (getJournalContext can retrieve it next time they talk).
+    // Before this, the page kept journal entries in the page only — they
+    // never reached the server or the model. GET returns the caller's
+    // personal entries, newest first.
     if (resource === 'journal') {
       if (!id && m === 'GET') {
         const rows = await sql`
@@ -227,6 +233,16 @@ export async function handleMenuApi({ sql, session, method, pathname, body }) {
             entryType: r.entry_type,
             createdAt: r.created_at,
           })),
+        });
+      }
+      if (!id && m === 'POST') {
+        const b = bodyObject(body);
+        const text = typeof b?.entryText === 'string' ? b.entryText : '';
+        if (!text.trim()) return badRequest('Write something first.');
+        const entry = await writeJournalEntry({ userId, entryText: text, entryType: 'session' });
+        return ok(201, {
+          ok: true,
+          entry: { id: entry.id, entryType: entry.entryType, createdAt: entry.createdAt },
         });
       }
       return ok(405, { error: 'method not allowed' });

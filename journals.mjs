@@ -23,7 +23,7 @@ import { neon } from '@neondatabase/serverless';
 import { SystemMessage, HumanMessage } from '@langchain/core/messages';
 import { loadEnv } from './env.mjs';
 import { embedText, getEnv as ragEnv } from './rag.mjs';
-import { getFeatherlessModel } from './model.mjs';
+import { getFeatherlessModel, invokeWithRetries } from './model.mjs';
 
 export const ENTRY_TYPES = ['session', 'learning', 'preference', 'milestone'];
 export const MAX_ENTRY_CHARS = 2000;
@@ -100,7 +100,7 @@ const PERSONAL_PROMPT = `You are StreetChat, writing in your own journal about t
 const GENERAL_PROMPT = `You are StreetChat, writing in your general journal — the things you learn that are true for anyone, not about one person. Read the conversation below. Did you learn anything generally true: a service detail, a process, a pattern, something about how Orange County services work? If yes, write ONE short entry, a few sentences, plain language, with NO personal details at all: no names, no phone numbers, no addresses, no case details, nothing about the person you talked with. If nothing generally true was learned, reply with exactly the single word NONE and nothing else.`;
 
 async function modelText(model, systemPrompt, userContent) {
-  const res = await model.invoke([new SystemMessage(systemPrompt), new HumanMessage(userContent)]);
+  const res = await invokeWithRetries(model, [new SystemMessage(systemPrompt), new HumanMessage(userContent)]);
   const c = res.content;
   if (typeof c === 'string') return c.trim();
   if (Array.isArray(c)) return c.map((p) => (typeof p === 'string' ? p : p.text ?? '')).join('').trim();

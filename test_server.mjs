@@ -13,7 +13,7 @@ import { loadEnv } from './env.mjs';
 import { createServer } from './webhook.mjs';
 import { registerUser, GENERIC_FAILURE } from './auth.mjs';
 import { revokeAllForUser } from './sessions.mjs';
-import { writeJournalEntry } from './journals.mjs';
+import { writeJournalEntry, getJournalContext } from './journals.mjs';
 
 const env = loadEnv();
 const sql = neon(env.DATABASE_URL);
@@ -249,6 +249,29 @@ try {
   const journalAfterAnon = Number((await sql`SELECT count(*) FROM journal_entries WHERE user_id = ${userId}`)[0].count);
   check('anonymous chat writes no journal entries', journalAfterAnon === journalBeforeAnon,
     `before=${journalBeforeAnon} after=${journalAfterAnon}`);
+
+  // --- Journal: a written entry is saved AND embedded, so the model memory
+  // can retrieve it (before this, the page kept entries in the page only) ---
+  const journalText = 'Test journal entry: the bus stop near the library is where I wait in the morning.';
+  const journalAnon = await req('POST', '/api/journal', { body: { entryText: journalText } });
+  check('POST /api/journal without cookie -> 401', journalAnon.status === 401, `status=${journalAnon.status}`);
+  const journalEmpty = await req('POST', '/api/journal', { cookie, body: {} });
+  check('POST /api/journal without text -> 400', journalEmpty.status === 400, `status=${journalEmpty.status}`);
+  const journalPost = await req('POST', '/api/journal', { cookie, body: { entryText: journalText } });
+  check('POST /api/journal with text -> 201',
+    journalPost.status === 201 && journalPost.json?.ok === true, `status=${journalPost.status} body=${journalPost.text.slice(0, 120)}`);
+  const journalRows = await sql`SELECT id, entry_text, embedding IS NOT NULL AS has_embedding FROM journal_entries WHERE user_id = ${userId} AND entry_text = ${journalText}`;
+  check('written journal entry is stored with an embedding (model memory)',
+    journalRows.length === 1 && journalRows[0].has_embedding === true,
+    `rows=${journalRows.length} has_embedding=${journalRows[0]?.has_embedding}`);
+  const journalGet = await req('GET', '/api/journal', { cookie });
+  check('GET /api/journal returns the written entry',
+    journalGet.status === 200 && Array.isArray(journalGet.json?.entries) && journalGet.json.entries.some((e) => e.entryText === journalText),
+    `status=${journalGet.status} body=${journalGet.text.slice(0, 150)}`);
+  const journalCtx = await getJournalContext({ userId, queryText: 'where do I wait for the bus in the morning', limit: 5 });
+  check('model memory retrieves the written entry (personal journal)',
+    journalCtx.personal.some((e) => e.entryText === journalText),
+    `personal=${journalCtx.personal.length} general=${journalCtx.general.length}`);
 
   // --- Bad phrase -> 401 with the exact generic message ---
   const badLogin = await req('POST', '/api/auth/login', {

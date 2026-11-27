@@ -37,7 +37,12 @@ CREATE TABLE IF NOT EXISTS users (
     terms_accepted_at TIMESTAMPTZ,
     terms_version TEXT,
     phone_number TEXT,
-    sms_consent_at TIMESTAMPTZ
+    sms_consent_at TIMESTAMPTZ,
+    -- SMS terms (2026-11-27): when this account last saw the SMS Terms &
+    -- Privacy Policy. The page shows them once per signed-in account,
+    -- before chat opens; this is what makes it "once".
+    sms_terms_accepted_at TIMESTAMPTZ,
+    sms_terms_version TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_username_lower ON users (lower(username));

@@ -101,9 +101,11 @@ export async function registerUser(sql, { firstName, lastName, middleInitial, ph
     try {
       const rows = await sql`
         INSERT INTO users (username, display_name, password_hash, middle_initial,
-          hint_question, terms_accepted_at, terms_version, phone_number, sms_consent_at)
+          hint_question, terms_accepted_at, terms_version, phone_number, sms_consent_at,
+          sms_terms_accepted_at, sms_terms_version)
         VALUES (${username}, ${displayName(first, last, mid)}, ${hash}, ${mid},
-          ${hint}, now(), ${TERMS_VERSION}, ${phone}, ${sms ? new Date() : null})
+          ${hint}, now(), ${TERMS_VERSION}, ${phone}, ${sms ? new Date() : null},
+          now(), ${TERMS_VERSION})
         RETURNING id, username, display_name`;
       const u = rows[0];
       return { ok: true, user: { id: u.id, username: u.username, displayName: u.display_name } };
@@ -202,7 +204,32 @@ export async function changePhrase(sql, { userId, currentPhrase, newPhrase }) {
 
 export async function getUserById(sql, userId) {
   const rows = await sql`
-    SELECT id, username, display_name, status, created_at, last_login_at
+    SELECT id, username, display_name, status, created_at, last_login_at,
+      sms_terms_accepted_at, sms_terms_version
     FROM users WHERE id = ${userId}`;
   return rows[0] ?? null;
+}
+
+/**
+ * Does this account still need to see the SMS Terms & Privacy Policy?
+ * True when it has never been recorded, or when the terms version moved
+ * on since the account last saw them. The page shows the SMS terms once
+ * per signed-in account, before chat opens; this is the check.
+ */
+export function needsSmsTerms(user) {
+  return !user?.sms_terms_accepted_at || user.sms_terms_version !== TERMS_VERSION;
+}
+
+/**
+ * Record that this account has seen the SMS Terms & Privacy Policy
+ * (current version). Returns { ok: true } or { ok: false } when the
+ * account does not exist.
+ */
+export async function acceptSmsTerms(sql, userId) {
+  const rows = await sql`
+    UPDATE users
+    SET sms_terms_accepted_at = now(), sms_terms_version = ${TERMS_VERSION}
+    WHERE id = ${userId}
+    RETURNING id`;
+  return { ok: rows.length > 0 };
 }

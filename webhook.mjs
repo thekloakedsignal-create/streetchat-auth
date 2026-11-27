@@ -18,7 +18,7 @@ import {
   markWebhookSeen, pruneWebhookDeliveries,
   createSession, validateSession, revokeSession, WEB_TTL_SECONDS,
 } from './sessions.mjs';
-import { loginUser, registerUser, getHintQuestion, getUserById, GENERIC_FAILURE } from './auth.mjs';
+import { loginUser, registerUser, getHintQuestion, getUserById, acceptSmsTerms, needsSmsTerms, GENERIC_FAILURE } from './auth.mjs';
 import { handleIncomingSms, createTextbeeClient } from './sms.mjs';
 import { chat } from './chat.mjs';
 import { summarizeToJournal } from './journals.mjs';
@@ -28,6 +28,29 @@ const MAX_BODY_BYTES = 1024 * 1024; // 1 MB; TextBee payloads are a few hundred 
 const MAX_API_BODY_BYTES = 64 * 1024; // 64 KB for JSON API bodies
 const SIGNATURE_TOLERANCE_SECONDS = 300; // per TextBee docs
 const SESSION_COOKIE = 'streetchat_session';
+
+// Anonymous chat rate limit: the endpoint needs no account, so it is capped
+// per IP to keep a stranger from burning the model budget. In-memory only;
+// a restart clears it. 10 messages per IP per 60 seconds.
+const ANON_CHAT_MAX_PER_MINUTE = 10;
+const ANON_CHAT_WINDOW_MS = 60 * 1000;
+const anonChatHits = new Map(); // ip -> [timestamps]
+function anonChatAllowed(ip) {
+  const now = Date.now();
+  const hits = (anonChatHits.get(ip) ?? []).filter((t) => now - t < ANON_CHAT_WINDOW_MS);
+  if (hits.length >= ANON_CHAT_MAX_PER_MINUTE) {
+    anonChatHits.set(ip, hits);
+    return false;
+  }
+  hits.push(now);
+  anonChatHits.set(ip, hits);
+  return true;
+}
+// Render terminates TLS and forwards the client IP in X-Forwarded-For.
+function clientIp(req) {
+  const forwarded = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim();
+  return forwarded || req.socket?.remoteAddress || 'unknown';
+}
 
 /**
  * Verify a TextBee delivery signature, exactly per the docs:
@@ -152,7 +175,14 @@ async function getWebSession(sql, req) {
 }
 
 function publicUser(user) {
-  return { id: user.id, username: user.username, displayName: user.display_name };
+  return {
+    id: user.id,
+    username: user.username,
+    displayName: user.display_name,
+    // The page shows the SMS Terms & Privacy Policy once per signed-in
+    // account, before chat opens; false means "show them".
+    smsTermsAccepted: !needsSmsTerms(user),
+  };
 }
 
 // Best-effort journaling after a chat turn: never throws, never blocks the
@@ -460,6 +490,61 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
             summarizeFn,
           });
         }
+        sendJson(res, 200, {
+          reply: out.reply,
+          sources: out.sources,
+          journalUsed: out.journalUsed,
+          sufficient: out.sufficient,
+          confidence: out.confidence,
+          topSimilarity: out.topSimilarity,
+          unverifiedNumbers: out.unverifiedNumbers,
+        });
+        return;
+      }
+
+      // --- SMS terms: POST /api/sms-terms/accept ---
+      // Records that this signed-in account has seen the SMS Terms &
+      // Privacy Policy (current version). The page shows them once per
+      // account, before chat opens; after this, it never shows them again
+      // for this account unless the version moves on.
+      if (req.method === 'POST' && url.pathname === '/api/sms-terms/accept') {
+        const session = await getWebSession(sql, req);
+        if (!session) {
+          sendJson(res, 401, { error: 'not logged in' });
+          return;
+        }
+        const result = await acceptSmsTerms(sql, session.userId);
+        if (!result.ok) {
+          sendJson(res, 401, { error: 'not logged in' });
+          return;
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      // --- Anonymous chat: POST /api/chat-anon {message, history} ---
+      // No account, no login. The model still answers from the RAG (the
+      // same chat() with userId null — no personal journal, no personal
+      // data). Nothing is journaled and nothing is saved: there is no
+      // account to save it to. Rate-limited per IP (see anonChatAllowed).
+      if (req.method === 'POST' && url.pathname === '/api/chat-anon') {
+        if (!anonChatAllowed(clientIp(req))) {
+          sendJson(res, 429, { error: 'Too many messages — please wait a minute and try again.' });
+          return;
+        }
+        const parsed = await readJsonBody(req);
+        if (parsed.error) {
+          sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
+          return;
+        }
+        const body = parsed.body ?? {};
+        const message = typeof body.message === 'string' ? body.message : '';
+        if (!message.trim()) {
+          sendJson(res, 400, { error: 'missing message' });
+          return;
+        }
+        const history = Array.isArray(body.history) ? body.history : [];
+        const out = await chatFn({ userId: null, message, history });
         sendJson(res, 200, {
           reply: out.reply,
           sources: out.sources,

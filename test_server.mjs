@@ -202,6 +202,54 @@ try {
     `status=${ttsFail.status} body=${ttsFail.text.slice(0, 120)}`);
   speakShouldFail = false;
 
+  // --- SMS terms: new accounts have seen them at registration; the accept
+  // endpoint records them for older accounts; anon users never see them ---
+  const meTerms = await req('GET', '/api/me', { cookie });
+  check('GET /api/me: new account shows smsTermsAccepted true (seen at registration)',
+    meTerms.status === 200 && meTerms.json?.user?.smsTermsAccepted === true,
+    `body=${meTerms.text.slice(0, 200)}`);
+  await sql`UPDATE users SET sms_terms_accepted_at = NULL, sms_terms_version = NULL WHERE id = ${userId}`;
+  const meTermsCleared = await req('GET', '/api/me', { cookie });
+  check('GET /api/me: cleared account shows smsTermsAccepted false',
+    meTermsCleared.status === 200 && meTermsCleared.json?.user?.smsTermsAccepted === false,
+    `body=${meTermsCleared.text.slice(0, 200)}`);
+  const acceptAnon = await req('POST', '/api/sms-terms/accept');
+  check('POST /api/sms-terms/accept without cookie -> 401', acceptAnon.status === 401, `status=${acceptAnon.status}`);
+  const accept = await req('POST', '/api/sms-terms/accept', { cookie, body: {} });
+  check('POST /api/sms-terms/accept with cookie -> 200 ok',
+    accept.status === 200 && accept.json?.ok === true, `status=${accept.status} body=${accept.text.slice(0, 120)}`);
+  const meTermsAfter = await req('GET', '/api/me', { cookie });
+  check('GET /api/me: after accept, smsTermsAccepted true again',
+    meTermsAfter.status === 200 && meTermsAfter.json?.user?.smsTermsAccepted === true,
+    `body=${meTermsAfter.text.slice(0, 200)}`);
+
+  // --- Anonymous chat: no session, real model boundary stubbed, no journal ---
+  const journalBeforeAnon = Number((await sql`SELECT count(*) FROM journal_entries WHERE user_id = ${userId}`)[0].count);
+  const anonChat = await req('POST', '/api/chat-anon', { body: { message: 'Where can I get free Narcan?' } });
+  check('POST /api/chat-anon without cookie -> 200 stubbed reply',
+    anonChat.status === 200 && typeof anonChat.json?.reply === 'string' && anonChat.json.reply.length > 0,
+    `status=${anonChat.status} body=${anonChat.text.slice(0, 120)}`);
+  check('anonymous chat reaches the model with userId null (no personal journal)',
+    lastChatArgs?.userId === null,
+    JSON.stringify({ userId: lastChatArgs?.userId }));
+  const anonNoMsg = await req('POST', '/api/chat-anon', { body: {} });
+  check('POST /api/chat-anon missing message -> 400', anonNoMsg.status === 400, `status=${anonNoMsg.status}`);
+  // Rate limit: 10 per IP per minute. Two anon calls above + 9 more = 11;
+  // the first 8 of the 9 must pass and the 11th overall must be refused.
+  let anonEarlyOk = true;
+  let anonRateLimited = false;
+  for (let i = 0; i < 9; i++) {
+    const r = await req('POST', '/api/chat-anon', { body: { message: 'rate test ' + i } });
+    if (i === 8) anonRateLimited = r.status === 429;
+    else if (r.status !== 200) anonEarlyOk = false;
+  }
+  check('POST /api/chat-anon 11th message in a minute -> 429',
+    anonEarlyOk && anonRateLimited, `earlyOk=${anonEarlyOk} limited=${anonRateLimited}`);
+  await new Promise((r) => setTimeout(r, 1000));
+  const journalAfterAnon = Number((await sql`SELECT count(*) FROM journal_entries WHERE user_id = ${userId}`)[0].count);
+  check('anonymous chat writes no journal entries', journalAfterAnon === journalBeforeAnon,
+    `before=${journalBeforeAnon} after=${journalAfterAnon}`);
+
   // --- Bad phrase -> 401 with the exact generic message ---
   const badLogin = await req('POST', '/api/auth/login', {
     body: { username: 'Test Webuser', phrase: 'wrong phrase here' },

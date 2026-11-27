@@ -353,7 +353,7 @@
           <button class="land-btn" id="smsBtn" type="button" aria-expanded="true" data-i18n="textSms">Text (SMS)</button>
         </div>
         <div class="sms-note" id="smsNote">
-          <span data-i18n="smsNote">No smartphone? No problem. Text StreetChat from any phone:</span>
+          <span data-i18n="smsNote">Text StreetChat from any phone that can text:</span>
           <a class="num display-font" href="sms:+14242673552">(424) 267-3552</a>
           <span data-i18n="smsNote2">Same account, same help — by text. Standard message rates may apply.</span>
         </div>
@@ -921,6 +921,20 @@
       </form>
     </dialog>
 
+    <dialog id="choiceDlg" aria-labelledby="choiceTitle">
+      <h2 id="choiceTitle" data-i18n="choiceTitle">Chat with an account, or anonymously?</h2>
+      <p data-i18n="choiceText">Would you like to create an account or log in, or continue chatting anonymously?</p>
+      <div class="dlg-actions"><button class="dlg-go" type="button" id="choiceCreate" data-i18n="choiceCreate">Create account</button><button class="dlg-go" type="button" id="choiceLogin" data-i18n="choiceLogin">Log in</button><button class="dlg-cancel" type="button" id="choiceAnon" data-i18n="choiceAnon">Continue anonymously</button></div>
+      <p class="form-note" data-i18n="choiceNote">Anonymous chat is not saved — no journal, no saved help. Create an account to keep them.</p>
+    </dialog>
+
+    <dialog id="smsTermsDlg" aria-labelledby="smsTermsTitle">
+      <h2 id="smsTermsTitle" data-i18n="smsTermsTitle">Text messages — the terms</h2>
+      <p data-i18n="smsTermsIntro">Before you chat, here are the SMS Terms &amp; Privacy Policy. You only see this once for this account.</p>
+      <div class="legal-scroll" id="smsTermsBody" tabindex="0" aria-label="SMS Terms and Privacy Policy — full text"></div>
+      <div class="dlg-actions"><button class="dlg-cancel" type="button" id="smsTermsLater" data-i18n="smsTermsLater">Not now</button><button class="dlg-go" type="button" id="smsTermsGo" data-i18n="smsTermsGo">I understand — continue</button></div>
+    </dialog>
+
     <script>
       (function () {
         var root = document.documentElement;
@@ -944,6 +958,27 @@
         /* Wake the free-tier server as soon as the page opens, so it is
            ready by the time someone taps Login or Create Account. */
         try{ fetch(API_BASE+'/health').catch(function(){}); }catch(e){}
+        /* ===== Signed in, anonymous, or neither =====
+           The page asks the server who is signed in (if anyone) as soon as
+           it opens. signedIn = a session came back with an account.
+           anonMode = the person chose to chat without an account.
+           needsSmsTerms = this signed-in account has not yet seen the SMS
+           Terms & Privacy Policy — the page shows them once per account,
+           before chat opens. */
+        var signedIn=false, anonMode=false, needsSmsTerms=false, pendingQuestion=null;
+        function checkSession(){
+          try{
+            fetch(API_BASE+'/api/me', {credentials:'include'}).then(function(res){
+              return res.json().catch(function(){ return null; });
+            }).then(function(data){
+              if(data && data.ok && data.user){
+                signedIn=true;
+                needsSmsTerms = data.user.smsTermsAccepted === false;
+              }
+            }).catch(function(){});
+          }catch(e){}
+        }
+        checkSession();
         /* Turn a server response into words a person can act on. The
            server's plain-language 400/401 messages (bad phrase, missing
            name, locked account) are safe to show as-is. Its raw failure
@@ -1001,6 +1036,7 @@
         document.addEventListener('keydown', function(e){ if(e.key==='Escape') closeDrawer(); });
 
         function showView(name){
+          if(anonMode && name!=='chat' && name!=='numbers'){ showChoiceDialog(); return; }
           viewNames.forEach(function(v){ document.getElementById('view-'+v).hidden = (v!==name); });
           var items=document.querySelectorAll('#drawerNav .nav-item');
           items.forEach(function(it){ it.classList.toggle('active', it.getAttribute('data-view')===name); });
@@ -1012,8 +1048,8 @@
         /* ===== Language & Voice (English / Español · Voice 1 / Voice 2) ===== */
         var currentLang='en', currentVoice='1';
         var STR={
-          en:{voice1:'Voice 1',voice2:'Voice 2',login:'Login',textSms:'Text (SMS)',smsNote:'No smartphone? No problem. Text StreetChat from any phone:',smsNote2:'Same account, same help — by text. Standard message rates may apply.',home:'← Home',language:'Language',voice:'Voice',drawerTitle:'Your StreetChat',drawerSub:'Your saved help, journal, goals & people — in one place.',askAnything:'Ask anything',askSub:'Shelter tonight, a bus route, food today, help filling out a benefits form — ask in your own words, in English or Spanish. Tap Menu for your starred resources, journal, goals, contacts and calendar.',commonAsk:'Common things people ask',keyNumbers:'Key numbers',voiceTitle:'Voice, in and out — English & Spanish',voiceBody:'Pick your voice and language. Both voices speak English and Spanish, and Spanish text is spoken in Spanish. The voices are HeyGen Voice Turbo, made by the StreetChat server when you tap Listen (free right now; about $4 per million characters after the free period). If the server can\u2019t be reached, your phone\u2019s built-in voice reads it instead — that one sounds more robotic. Listening (speech-to-text) is Groq Whisper, free tier.',hearSample:'▶ Hear a sample',stop:'Stop',voiceNote:'Every answer from StreetChat gets a Listen button — tap it and your chosen voice reads it out loud, in the language you picked.',listen:'🔊 Listen',send:'Send',voiceMode:'Voice mode',voiceHint:'Pick the voice that reads answers out loud — then tap “Tap to talk” and say your question, or tap Listen on any answer.',tapTalk:'🎤 Tap to talk'},
-          es:{voice1:'Voice 1',voice2:'Voice 2',login:'Iniciar sesión',textSms:'Texto (SMS)',smsNote:'¿No tienes smartphone? No hay problema. Manda un texto a StreetChat desde cualquier teléfono:',smsNote2:'La misma cuenta, la misma ayuda — por texto. Pueden aplicar tarifas de mensajes.',home:'← Inicio',language:'Idioma',voice:'Voz',drawerTitle:'Tu StreetChat',drawerSub:'Tu ayuda guardada, diario, metas y contactos — en un solo lugar.',askAnything:'Pregunta lo que sea',askSub:'Refugio esta noche, una ruta de autobús, comida hoy, ayuda con un formulario de beneficios — pregunta con tus propias palabras, en inglés o español. Toca Menú para tus recursos guardados, diario, metas, contactos y calendario.',commonAsk:'Lo que la gente pregunta seguido',keyNumbers:'Números clave',voiceTitle:'Voz, para escuchar y hablar — inglés y español',voiceBody:'Elige tu voz e idioma. Las dos voces hablan inglés y español, y el texto en español se lee en español. Las voces son HeyGen Voice Turbo, generadas por el servidor de StreetChat cuando tocas Escuchar (gratis por ahora; unos $4 por millón de caracteres después del periodo gratis). Si no se puede contactar el servidor, la voz integrada de tu teléfono lo lee en su lugar — esa suena más robótica. Escuchar (voz a texto) es Groq Whisper, nivel gratis.',hearSample:'▶ Escuchar una muestra',stop:'Parar',voiceNote:'Cada respuesta de StreetChat tiene un botón Escuchar — tócalo y la voz que elegiste la lee en voz alta, en el idioma que elegiste.',listen:'🔊 Escuchar',send:'Enviar',voiceMode:'Modo de voz',voiceHint:'Elige la voz que lee las respuestas en voz alta — luego toca “Toca para hablar” y di tu pregunta, o toca Escuchar en cualquier respuesta.',tapTalk:'🎤 Toca para hablar'}
+          en:{voice1:'Voice 1',voice2:'Voice 2',login:'Login',textSms:'Text (SMS)',smsNote:'Text StreetChat from any phone that can text:',smsNote2:'Same account, same help — by text. Standard message rates may apply.',home:'← Home',language:'Language',voice:'Voice',drawerTitle:'Your StreetChat',drawerSub:'Your saved help, journal, goals & people — in one place.',askAnything:'Ask anything',askSub:'Shelter tonight, a bus route, food today, help filling out a benefits form — ask in your own words, in English or Spanish. Tap Menu for your starred resources, journal, goals, contacts and calendar.',commonAsk:'Common things people ask',keyNumbers:'Key numbers',voiceTitle:'Voice, in and out — English & Spanish',voiceBody:'Pick your voice and language. Both voices speak English and Spanish, and Spanish text is spoken in Spanish. The voices are HeyGen Voice Turbo, made by the StreetChat server when you tap Listen (free right now; about $4 per million characters after the free period). If the server can\u2019t be reached, your phone\u2019s built-in voice reads it instead — that one sounds more robotic. Listening (speech-to-text) is Groq Whisper, free tier.',hearSample:'▶ Hear a sample',stop:'Stop',voiceNote:'Every answer from StreetChat gets a Listen button — tap it and your chosen voice reads it out loud, in the language you picked.',listen:'🔊 Listen',send:'Send',voiceMode:'Voice mode',voiceHint:'Pick the voice that reads answers out loud — then tap “Tap to talk” and say your question, or tap Listen on any answer.',tapTalk:'🎤 Tap to talk',choiceTitle:'Chat with an account, or anonymously?',choiceText:'Would you like to create an account or log in, or continue chatting anonymously?',choiceCreate:'Create account',choiceLogin:'Log in',choiceAnon:'Continue anonymously',choiceNote:'Anonymous chat is not saved — no journal, no saved help. Create an account to keep them.',smsTermsTitle:'Text messages — the terms',smsTermsIntro:'Before you chat, here are the SMS Terms & Privacy Policy. You only see this once for this account.',smsTermsLater:'Not now',smsTermsGo:'I understand — continue',anonGreeting:"You're chatting anonymously — nothing is saved. Ask me about shelter, food, rides, benefits, pets, or how to file a complaint. Create an account any time to save your help and journal."},
+          es:{voice1:'Voice 1',voice2:'Voice 2',login:'Iniciar sesión',textSms:'Texto (SMS)',smsNote:'Manda un texto a StreetChat desde cualquier teléfono que pueda mandar textos:',smsNote2:'La misma cuenta, la misma ayuda — por texto. Pueden aplicar tarifas de mensajes.',home:'← Inicio',language:'Idioma',voice:'Voz',drawerTitle:'Tu StreetChat',drawerSub:'Tu ayuda guardada, diario, metas y contactos — en un solo lugar.',askAnything:'Pregunta lo que sea',askSub:'Refugio esta noche, una ruta de autobús, comida hoy, ayuda con un formulario de beneficios — pregunta con tus propias palabras, en inglés o español. Toca Menú para tus recursos guardados, diario, metas, contactos y calendario.',commonAsk:'Lo que la gente pregunta seguido',keyNumbers:'Números clave',voiceTitle:'Voz, para escuchar y hablar — inglés y español',voiceBody:'Elige tu voz e idioma. Las dos voces hablan inglés y español, y el texto en español se lee en español. Las voces son HeyGen Voice Turbo, generadas por el servidor de StreetChat cuando tocas Escuchar (gratis por ahora; unos $4 por millón de caracteres después del periodo gratis). Si no se puede contactar el servidor, la voz integrada de tu teléfono lo lee en su lugar — esa suena más robótica. Escuchar (voz a texto) es Groq Whisper, nivel gratis.',hearSample:'▶ Escuchar una muestra',stop:'Parar',voiceNote:'Cada respuesta de StreetChat tiene un botón Escuchar — tócalo y la voz que elegiste la lee en voz alta, en el idioma que elegiste.',listen:'🔊 Escuchar',send:'Enviar',voiceMode:'Modo de voz',voiceHint:'Elige la voz que lee las respuestas en voz alta — luego toca “Toca para hablar” y di tu pregunta, o toca Escuchar en cualquier respuesta.',tapTalk:'🎤 Toca para hablar',choiceTitle:'¿Chatear con una cuenta, o de forma anónima?',choiceText:'¿Quieres crear una cuenta o iniciar sesión, o seguir chateando de forma anónima?',choiceCreate:'Crear cuenta',choiceLogin:'Iniciar sesión',choiceAnon:'Seguir de forma anónima',choiceNote:'El chat anónimo no se guarda — ni diario, ni ayuda guardada. Crea una cuenta para guardarlos.',smsTermsTitle:'Mensajes de texto — los términos',smsTermsIntro:'Antes de chatear, estos son los Términos y Política de Privacidad de SMS. Solo los ves una vez para esta cuenta.',smsTermsLater:'Ahora no',smsTermsGo:'Entendido — continuar',anonGreeting:'Estás chateando de forma anónima — nada se guarda. Pregúntame sobre refugio, comida, transporte, beneficios, mascotas o cómo presentar una queja. Crea una cuenta cuando quieras para guardar tu ayuda y tu diario.'}
         };
         var GREETING={en:"Hey — I'm StreetChat. Ask me about shelter, food, rides, benefits, pets, or how to file a complaint. Straight answers, no judgment. Tap Menu for phone numbers, your starred resources, journal, goals, contacts and calendar.",es:"Hola — soy StreetChat. Pregúntame sobre refugio, comida, transporte, beneficios, mascotas o cómo presentar una queja. Respuestas directas, sin juicios. Toca Menú para los números de teléfono, tus recursos guardados, diario, metas, contactos y calendario."};
         var SAMPLE={en:"Hey, I'm StreetChat. I can help with shelter, free Narcan, rides, and benefits in Orange County — straight answers, no judgment.",es:"Hola, soy StreetChat. Puedo ayudarte con refugio, Narcan gratis, transporte y beneficios en el Condado de Orange — respuestas directas, sin juicios."};
@@ -1210,7 +1246,7 @@
           var history=chatHistory.slice(-20);
           chatHistory.push({role:'user', content:q}); if(chatHistory.length>20) chatHistory=chatHistory.slice(-20);
           var pending=addMsg(WAKE_TEXT,'bot');
-          apiPost('/api/chat', {message:q, history:history}).then(function(r){
+          apiPost(anonMode ? '/api/chat-anon' : '/api/chat', {message:q, history:history}).then(function(r){
             var reply=null;
             if(r.reached && r.ok && r.data && typeof r.data.reply==='string' && r.data.reply) reply=r.data.reply;
             if(reply===null) reply=answerFor(q);
@@ -1223,8 +1259,51 @@
         function renderTopics(){ if(!grid) return; grid.innerHTML=''; TOPICS[currentLang].forEach(function(t){ var b=document.createElement('button'); b.type='button'; b.className='chip'; b.textContent=t[0]; b.addEventListener('click', function(){ ask(t[1]); }); grid.appendChild(b); }); }
         renderTopics();
 
+        /* ===== Account choice (not signed in) + SMS terms (signed in, once) ===== */
+        var choiceDlg=document.getElementById('choiceDlg'), smsTermsDlg=document.getElementById('smsTermsDlg');
+        var smsTermsOnAccepted=null;
+        function showChoiceDialog(){ if(choiceDlg && typeof choiceDlg.showModal==='function') choiceDlg.showModal(); }
+        function enterAnonymously(){
+          anonMode=true;
+          if(choiceDlg) choiceDlg.close();
+          var q=pendingQuestion; pendingQuestion=null;
+          goInside(); showView('chat');
+          if(q){ ask(q); } else { addMsg(STR[currentLang].anonGreeting,'bot'); }
+        }
+        function showSmsTermsGate(onAccepted){
+          var body=document.getElementById('smsTermsBody');
+          if(body && !body.innerHTML){
+            var src=document.querySelector('article[aria-label="SMS Terms and Privacy Policy"]');
+            if(src) body.innerHTML=src.innerHTML;
+          }
+          smsTermsOnAccepted=onAccepted;
+          if(smsTermsDlg && typeof smsTermsDlg.showModal==='function') smsTermsDlg.showModal();
+        }
+        document.getElementById('smsTermsGo').addEventListener('click', function(){
+          apiPost('/api/sms-terms/accept', {}).then(function(r){ if(r.ok) needsSmsTerms=false; });
+          if(smsTermsDlg) smsTermsDlg.close();
+          var cb=smsTermsOnAccepted; smsTermsOnAccepted=null;
+          if(cb) cb();
+        });
+        document.getElementById('smsTermsLater').addEventListener('click', function(){
+          smsTermsOnAccepted=null;
+          if(smsTermsDlg) smsTermsDlg.close();
+        });
+        document.getElementById('choiceCreate').addEventListener('click', function(){ if(choiceDlg) choiceDlg.close(); openCreate(); });
+        document.getElementById('choiceLogin').addEventListener('click', function(){ if(choiceDlg) choiceDlg.close(); var d=document.getElementById('loginDlg'); if(d && typeof d.showModal==='function') d.showModal(); });
+        document.getElementById('choiceAnon').addEventListener('click', enterAnonymously);
+        function enterChatFromLanding(q){
+          if(anonMode){ goInside(); showView('chat'); if(q){ ask(q); } else { addMsg(STR[currentLang].anonGreeting,'bot'); } return; }
+          if(!signedIn){ pendingQuestion=q||null; showChoiceDialog(); return; }
+          if(needsSmsTerms){
+            pendingQuestion=q||null;
+            showSmsTermsGate(function(){ goInside(); showView('chat'); var qq=pendingQuestion; pendingQuestion=null; if(qq){ ask(qq); } else { addMsg(GREETING[currentLang],'bot'); } });
+            return;
+          }
+          goInside(); showView('chat'); if(q){ ask(q); } else { addMsg(GREETING[currentLang],'bot'); }
+        }
         var landingInput=document.getElementById('landingInput');
-        document.getElementById('landingAsk').addEventListener('submit', function(e){ e.preventDefault(); var q=landingInput.value.trim(); goInside(); showView('chat'); if(q){ ask(q); landingInput.value=''; } else { addMsg(GREETING[currentLang],'bot'); } });
+        document.getElementById('landingAsk').addEventListener('submit', function(e){ e.preventDefault(); var q=landingInput.value.trim(); landingInput.value=''; enterChatFromLanding(q); });
         landingInput.addEventListener('keydown', function(e){ if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); document.getElementById('landingAsk').requestSubmit(); } });
         document.getElementById('insideAsk').addEventListener('submit', function(e){ e.preventDefault(); ask(insideInput.value); insideInput.value=''; insideInput.focus(); });
 
@@ -1241,8 +1320,13 @@
             if(!r.ok){ loginNote.textContent=friendlyAuthError(r, 'Invalid username or personal phrase.'); return; }
             var displayName=name;
             if(r.reached && r.data && r.data.user && (r.data.user.displayName || r.data.user.username)) displayName=(r.data.user.displayName || r.data.user.username);
-            dlg.close(); goInside(); showView('chat');
-            addMsg(currentLang==='es' ? ('Hola, '+displayName.split(' ')[0]+". Ya entraste — toca Menú para tus recursos guardados, Estudio Creativo, diario, metas, libreta de direcciones y calendario. ¿Qué necesitas?") : ('Welcome, '+displayName.split(' ')[0]+". You're in — tap Menu for your starred resources, Creative Studio, journal, goals, address book and calendar. What do you need?"),'bot');
+            signedIn=true; anonMode=false;
+            if(r.data && r.data.user) needsSmsTerms = r.data.user.smsTermsAccepted === false;
+            dlg.close();
+            var welcome=currentLang==='es' ? ('Hola, '+displayName.split(' ')[0]+". Ya entraste — toca Menú para tus recursos guardados, Estudio Creativo, diario, metas, libreta de direcciones y calendario. ¿Qué necesitas?") : ('Welcome, '+displayName.split(' ')[0]+". You're in — tap Menu for your starred resources, Creative Studio, journal, goals, address book and calendar. What do you need?");
+            var qAfterLogin=pendingQuestion; pendingQuestion=null;
+            function enterAfterLogin(){ goInside(); showView('chat'); addMsg(welcome,'bot'); if(qAfterLogin) ask(qAfterLogin); }
+            if(needsSmsTerms){ showSmsTermsGate(enterAfterLogin); } else { enterAfterLogin(); }
           });
         });
 
@@ -1314,9 +1398,11 @@
           var payload={ firstName:firstName, lastName:lastName, phrase:regPhraseEl.value, hintQuestion:document.getElementById('regHint').value.trim(), termsAccepted:true, termsVersion:'2026-11-27', termsAcceptedVersion:'2026-11-27', phoneNumber:phoneNumber||'', smsConsent:!!smsConsent };
           function done(serverUser){
             demoAccount={ username:((serverUser && serverUser.username) ? serverUser.username : (firstName+' '+lastName)).toLowerCase(), hintQuestion:payload.hintQuestion, firstName:firstName };
+            signedIn=true; anonMode=false; needsSmsTerms=false;
             createView.hidden=true;
             goInside(); showView('chat');
             addMsg(currentLang==='es' ? ('Hola, '+firstName+". Tu cuenta ya está creada y ya entraste — toca Menú para tus recursos guardados, Estudio Creativo, diario, metas, libreta de direcciones y calendario. ¿Qué necesitas?") : ('Welcome, '+firstName+". Your account is created and you're in — tap Menu for your starred resources, Creative Studio, journal, goals, address book and calendar. What do you need?"),'bot');
+            var qAfterCreate=pendingQuestion; pendingQuestion=null; if(qAfterCreate) ask(qAfterCreate);
           }
           var note5=document.getElementById('note5');
           if(note5) note5.textContent=WAKE_TEXT;

@@ -1,0 +1,532 @@
+// StreetChat TextBee webhook receiver.
+// POST /webhooks/textbee accepts signed MESSAGE_RECEIVED deliveries from
+// TextBee, verifies the timestamped HMAC signature exactly per the TextBee
+// docs (https://textbee.dev/docs/webhooks), returns 200 fast, and processes
+// the message in the background through sms.mjs. Bad signatures get 401
+// and are ignored. GET /health is a liveness check.
+// Other events (MESSAGE_SENT / DELIVERED / FAILED) are accepted and logged
+// but need no action today.
+// Run: node webhook.mjs  (PORT env, default 3000). Start script: npm start.
+import http from 'node:http';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { neon } from '@neondatabase/serverless';
+import { loadEnv } from './env.mjs';
+import {
+  markWebhookSeen, pruneWebhookDeliveries,
+  createSession, validateSession, revokeSession, WEB_TTL_SECONDS,
+} from './sessions.mjs';
+import { loginUser, registerUser, getHintQuestion, getUserById, GENERIC_FAILURE } from './auth.mjs';
+import { handleIncomingSms, createTextbeeClient } from './sms.mjs';
+import { chat } from './chat.mjs';
+import { summarizeToJournal } from './journals.mjs';
+
+const MAX_BODY_BYTES = 1024 * 1024; // 1 MB; TextBee payloads are a few hundred bytes
+const MAX_API_BODY_BYTES = 64 * 1024; // 64 KB for JSON API bodies
+const SIGNATURE_TOLERANCE_SECONDS = 300; // per TextBee docs
+const SESSION_COOKIE = 'streetchat_session';
+
+/**
+ * Verify a TextBee delivery signature, exactly per the docs:
+ *   X-Textbee-Signature: t=<unix seconds>,v1=<hex>
+ *   v1 = lowercase-hex HMAC-SHA256 of "<t>.<raw body bytes>", keyed with the
+ *   subscription's signing secret. The legacy X-Signature header (HMAC of
+ *   the raw body only, no timestamp) is NOT used.
+ * Returns { ok: true } or { ok: false, reason }.
+ */
+export function verifyTextbeeSignature({ rawBody, signatureHeader, secret, nowSeconds = Math.floor(Date.now() / 1000) }) {
+  if (!signatureHeader || !secret) return { ok: false, reason: 'missing signature or secret' };
+  const parts = {};
+  for (const piece of String(signatureHeader).split(',')) {
+    const eq = piece.indexOf('=');
+    if (eq > 0) parts[piece.slice(0, eq).trim()] = piece.slice(eq + 1).trim();
+  }
+  const t = parts.t;
+  const v1 = parts.v1;
+  if (!t || !v1) return { ok: false, reason: 'malformed signature header' };
+  const tNum = Number(t);
+  if (!Number.isFinite(tNum)) return { ok: false, reason: 'bad timestamp' };
+  if (Math.abs(nowSeconds - tNum) > SIGNATURE_TOLERANCE_SECONDS) {
+    return { ok: false, reason: 'stale timestamp' };
+  }
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(`${t}.`)
+    .update(rawBody)
+    .digest('hex');
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(v1.toLowerCase(), 'utf8');
+  if (a.length !== b.length) return { ok: false, reason: 'signature mismatch' };
+  if (!crypto.timingSafeEqual(a, b)) return { ok: false, reason: 'signature mismatch' };
+  return { ok: true };
+}
+
+function readRawBody(req, maxBytes = MAX_BODY_BYTES) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+/**
+ * Read and parse a JSON request body (64 KB limit for the /api routes).
+ * Returns { body } on success, or { error } where error is the HTTP status
+ * to answer with ('invalid json' -> 400, 'body too large' -> 413).
+ * An empty body parses as null (no JSON sent).
+ */
+async function readJsonBody(req) {
+  let raw;
+  try {
+    raw = await readRawBody(req, MAX_API_BODY_BYTES);
+  } catch {
+    return { error: 'body too large' };
+  }
+  if (!raw.length) return { body: null };
+  try {
+    return { body: JSON.parse(raw.toString('utf8')) };
+  } catch {
+    return { error: 'invalid json' };
+  }
+}
+
+function sendJson(res, status, obj, extraHeaders = {}) {
+  res.writeHead(status, { 'Content-Type': 'application/json', ...extraHeaders });
+  res.end(JSON.stringify(obj));
+}
+
+function parseSessionCookie(req) {
+  const header = req.headers.cookie ?? '';
+  for (const part of String(header).split(';')) {
+    const eq = part.indexOf('=');
+    if (eq > 0 && part.slice(0, eq).trim() === SESSION_COOKIE) {
+      return decodeURIComponent(part.slice(eq + 1).trim());
+    }
+  }
+  return null;
+}
+
+function isHttpsRequest(req) {
+  if (req.socket?.encrypted) return true;
+  const proto = String(req.headers['x-forwarded-proto'] ?? '')
+    .split(',').map((s) => s.trim().toLowerCase());
+  return proto.includes('https');
+}
+
+function sessionCookieHeader(token, req, maxAgeSeconds) {
+  let value = `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAgeSeconds}`;
+  if (isHttpsRequest(req)) value += '; Secure';
+  return value;
+}
+
+function clearSessionCookieHeader(req) {
+  let value = `${SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`;
+  if (isHttpsRequest(req)) value += '; Secure';
+  return value;
+}
+
+// Validate the session cookie, if present. Returns the session object or null.
+async function getWebSession(sql, req) {
+  const token = parseSessionCookie(req);
+  if (!token) return null;
+  const result = await validateSession(sql, token);
+  return result.ok ? result.session : null;
+}
+
+function publicUser(user) {
+  return { id: user.id, username: user.username, displayName: user.display_name };
+}
+
+// Best-effort journaling after a chat turn: never throws, never blocks the
+// reply. Failures are logged (without any conversation content).
+// summarizeFn defaults to the real summarizeToJournal; tests inject a stub
+// so no model call is made (Rose: build first, no live model tests yet).
+function journalAfterChat({ userId, transcript, names, summarizeFn = summarizeToJournal }) {
+  summarizeFn({ userId, transcript, names })
+    .then((r) => {
+      console.log(JSON.stringify({
+        ts: new Date().toISOString(), event: 'journal_written',
+        personal: Boolean(r.personal), general: Boolean(r.general),
+        generalSkipped: r.generalSkippedReason ?? null,
+      }));
+    })
+    .catch((err) => {
+      console.error(JSON.stringify({
+        ts: new Date().toISOString(), event: 'journal_failed',
+        error: String(err?.message ?? err),
+      }));
+    });
+}
+
+/**
+ * Build the HTTP server. Dependencies are injected so tests can pass a fake
+ * sendSms that captures replies instead of sending real SMS.
+ *   sql: Neon serverless client
+ *   sendSms: async (to, message) => ({ ok, batchId } | { ok: false, ... })
+ *   webhookSecret: the subscription signing secret (TEXTBEE_WEBHOOK_SECRET)
+ *   chatFn: the chat turn function (defaults to the real `chat` from
+ *     chat.mjs); injected so tests can stub the model, and passed through
+ *     to handleIncomingSms for logged-in SMS chat.
+ *   summarizeFn: the journal writer (defaults to the real
+ *     `summarizeToJournal` from journals.mjs); injected so tests can stub
+ *     the model call in the journaling hook.
+ */
+export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summarizeFn = summarizeToJournal }) {
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+
+      if (req.method === 'GET' && url.pathname === '/health') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/webhooks/textbee') {
+        let rawBody;
+        try {
+          rawBody = await readRawBody(req);
+        } catch {
+          res.writeHead(413, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'body too large' }));
+          return;
+        }
+
+        const check = verifyTextbeeSignature({
+          rawBody,
+          signatureHeader: req.headers['x-textbee-signature'],
+          secret: webhookSecret,
+        });
+        if (!check.ok) {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'invalid signature' }));
+          return;
+        }
+
+        let payload;
+        try {
+          payload = JSON.parse(rawBody.toString('utf8'));
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'invalid json' }));
+          return;
+        }
+
+        const event = payload?.webhookEvent;
+        const idempotencyKey = payload?.idempotencyKey;
+        if (!event || !idempotencyKey) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'missing event or idempotencyKey' }));
+          return;
+        }
+
+        // Idempotency first: a retry carries the same key. Duplicates get a
+        // 200 and no re-processing.
+        const fresh = await markWebhookSeen(sql, idempotencyKey, event);
+        if (!fresh) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, duplicate: true }));
+          return;
+        }
+
+        // Answer fast; do the slow work (DB + outbound SMS) in the background.
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+
+        if (event === 'MESSAGE_RECEIVED') {
+          const sender = payload.sender;
+          const text = payload.message;
+          if (typeof sender === 'string' && typeof text === 'string') {
+            handleIncomingSms(sql, { sender, text }, { chatFn })
+              .then(async (result) => {
+                const { phone, reply } = result;
+                // Logged-in chat replies may arrive as segments (sent in
+                // order); anything else is a single reply, or null = silent.
+                const segments = Array.isArray(result.segments) && result.segments.length
+                  ? result.segments
+                  : (reply ? [reply] : []);
+                let sentOk = true;
+                for (const segment of segments) {
+                  const sent = await sendSms(phone, segment);
+                  console.log(JSON.stringify({
+                    ts: new Date().toISOString(), event: 'sms_reply_sent',
+                    phone, ok: sent.ok, batchId: sent.batchId ?? null,
+                  }));
+                  if (!sent.ok) sentOk = false;
+                }
+                // Journal a logged-in chat exchange once its reply was sent.
+                if (result.chatted === true && sentOk && result.userId) {
+                  journalAfterChat({
+                    userId: result.userId,
+                    transcript: [
+                      { role: 'user', content: text },
+                      { role: 'assistant', content: reply },
+                    ],
+                    names: [],
+                    summarizeFn,
+                  });
+                }
+              })
+              .catch((err) => {
+                // Delivery is already 200'd; the poller (poll_textbee.mjs)
+                // covers the gap from the message history. Log and move on.
+                console.error(JSON.stringify({
+                  ts: new Date().toISOString(), event: 'sms_handle_error',
+                  error: String(err?.message ?? err),
+                }));
+              });
+          } else {
+            console.error(JSON.stringify({
+              ts: new Date().toISOString(), event: 'sms_bad_payload',
+            }));
+          }
+        } else {
+          console.log(JSON.stringify({
+            ts: new Date().toISOString(), event: 'webhook_event_ignored', type: event,
+          }));
+        }
+        return;
+      }
+
+      // --- Web API: register / login / logout / me / chat / hint ---
+      if (req.method === 'POST' && url.pathname === '/api/auth/register') {
+        const parsed = await readJsonBody(req);
+        if (parsed.error) {
+          sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
+          return;
+        }
+        const body = parsed.body ?? {};
+        const result = await registerUser(sql, {
+          firstName: body.firstName,
+          lastName: body.lastName,
+          middleInitial: body.middleInitial,
+          phrase: body.phrase,
+          hintQuestion: body.hintQuestion,
+          termsAccepted: body.termsAccepted,
+          phoneNumber: body.phoneNumber,
+          smsConsent: body.smsConsent,
+        });
+        if (!result.ok) {
+          // Plain-language validation errors (bad phrase length, missing
+          // terms acceptance, missing phone with SMS consent). Never echo
+          // the phrase back.
+          sendJson(res, 400, { error: result.error });
+          return;
+        }
+        const { token } = await createSession(sql, {
+          userId: result.user.id, channel: 'web', ttlSeconds: WEB_TTL_SECONDS,
+        });
+        sendJson(res, 200, { ok: true, user: result.user }, {
+          'Set-Cookie': sessionCookieHeader(token, req, WEB_TTL_SECONDS),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/auth/hint') {
+        const parsed = await readJsonBody(req);
+        if (parsed.error) {
+          sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
+          return;
+        }
+        const body = parsed.body ?? {};
+        const result = await getHintQuestion(sql, body.username);
+        // Always 200 with the same shape: an unknown username gets
+        // hintQuestion null, exactly like an account with no hint on file.
+        sendJson(res, 200, { ok: true, hintQuestion: result.hintQuestion });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/auth/login') {
+        const parsed = await readJsonBody(req);
+        if (parsed.error) {
+          sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
+          return;
+        }
+        const body = parsed.body ?? {};
+        const result = await loginUser(sql, { username: body.username, phrase: body.phrase });
+        if (!result.ok) {
+          // loginUser already returns the exact generic message on every
+          // failure (unknown user, wrong phrase, locked). Never echo the
+          // phrase or the hash back.
+          sendJson(res, 401, { error: result.error });
+          return;
+        }
+        const { token } = await createSession(sql, {
+          userId: result.user.id, channel: 'web', ttlSeconds: WEB_TTL_SECONDS,
+        });
+        sendJson(res, 200, { ok: true, user: result.user }, {
+          'Set-Cookie': sessionCookieHeader(token, req, WEB_TTL_SECONDS),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/auth/logout') {
+        const token = parseSessionCookie(req);
+        if (!token) {
+          sendJson(res, 401, { error: 'not logged in' });
+          return;
+        }
+        await revokeSession(sql, token);
+        sendJson(res, 200, { ok: true }, {
+          'Set-Cookie': clearSessionCookieHeader(req),
+        });
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/me') {
+        const session = await getWebSession(sql, req);
+        if (!session) {
+          sendJson(res, 401, { error: 'not logged in' });
+          return;
+        }
+        const user = await getUserById(sql, session.userId);
+        if (!user) {
+          sendJson(res, 401, { error: 'not logged in' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, user: publicUser(user) });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/chat') {
+        const session = await getWebSession(sql, req);
+        if (!session) {
+          sendJson(res, 401, { error: 'not logged in' });
+          return;
+        }
+        const parsed = await readJsonBody(req);
+        if (parsed.error) {
+          sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
+          return;
+        }
+        const body = parsed.body ?? {};
+        const message = typeof body.message === 'string' ? body.message : '';
+        if (!message.trim()) {
+          sendJson(res, 400, { error: 'missing message' });
+          return;
+        }
+        const history = Array.isArray(body.history) ? body.history : [];
+        const user = await getUserById(sql, session.userId);
+        const out = await chatFn({ userId: session.userId, message, history });
+        const reply = out.reply;
+        // Journal in the background: the reply is already in hand, and a
+        // journaling failure must never fail the chat response.
+        if (user) {
+          journalAfterChat({
+            userId: session.userId,
+            transcript: [
+              { role: 'user', content: message },
+              { role: 'assistant', content: reply },
+            ],
+            names: String(user.display_name ?? '').split(/\s+/).filter(Boolean),
+            summarizeFn,
+          });
+        }
+        sendJson(res, 200, {
+          reply: out.reply,
+          sources: out.sources,
+          journalUsed: out.journalUsed,
+          sufficient: out.sufficient,
+          confidence: out.confidence,
+          topSimilarity: out.topSimilarity,
+          unverifiedNumbers: out.unverifiedNumbers,
+        });
+        return;
+      }
+
+      // --- Menu API mount (menu_routes.mjs is built in parallel) ---
+      // Any /api/* path not handled above is offered to the menu module.
+      // The module may not exist yet: a missing module falls through to
+      // the 404 below. Any other error from the module is a 500.
+      if (url.pathname.startsWith('/api/')) {
+        const menuPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'menu_routes.mjs');
+        let menuExists = false;
+        try {
+          await fs.promises.access(menuPath);
+          menuExists = true;
+        } catch {
+          menuExists = false;
+        }
+        if (menuExists) {
+          try {
+            const menu = await import('./menu_routes.mjs');
+            let body = null;
+            if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') {
+              const parsed = await readJsonBody(req);
+              if (parsed.error) {
+                sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
+                return;
+              }
+              body = parsed.body;
+            }
+            const session = await getWebSession(sql, req);
+            const handled = await menu.handleMenuApi({
+              sql, session, method: req.method, pathname: url.pathname, body,
+            });
+            if (handled && handled.handled) {
+              sendJson(res, handled.status ?? 200, handled.json ?? {});
+              return;
+            }
+          } catch (err) {
+            if (err?.code === 'ERR_MODULE_NOT_FOUND') {
+              // Module vanished between the access check and the import.
+              // Fall through to the 404 below.
+            } else {
+              throw err;
+            }
+          }
+        }
+      }
+
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'not found' }));
+    } catch (err) {
+      // A 5xx tells TextBee to retry later; do not 4xx a temporary problem.
+      console.error(JSON.stringify({
+        ts: new Date().toISOString(), event: 'webhook_server_error',
+        error: String(err?.message ?? err),
+      }));
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'internal error' }));
+      }
+    }
+  });
+  return server;
+}
+
+// Standalone run: node webhook.mjs
+const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
+if (isMain) {
+  const env = loadEnv();
+  const port = Number(env.PORT ?? 3000);
+  if (!env.DATABASE_URL) throw new Error('DATABASE_URL is required in .env.local');
+  if (!env.TEXTBEE_WEBHOOK_SECRET) throw new Error('TEXTBEE_WEBHOOK_SECRET is required in .env.local');
+  if (!env.TEXTBEE_API_KEY) throw new Error('TEXTBEE_API_KEY is required in .env.local');
+  const sql = neon(env.DATABASE_URL);
+  const client = createTextbeeClient({ apiKey: env.TEXTBEE_API_KEY, deviceId: env.TEXTBEE_DEVICE_ID ?? null });
+  const server = createServer({
+    sql,
+    sendSms: (to, message) => client.sendSms(to, message),
+    webhookSecret: env.TEXTBEE_WEBHOOK_SECRET,
+  });
+  // Prune idempotency records older than the 30-day retry window.
+  pruneWebhookDeliveries(sql).then((n) => {
+    if (n > 0) console.log(`pruned ${n} old webhook delivery records`);
+  }).catch((e) => console.error('prune failed:', String(e?.message ?? e)));
+  server.listen(port, '0.0.0.0', () => {
+    console.log(`StreetChat TextBee webhook listening on :${port} (POST /webhooks/textbee, GET /health)`);
+  });
+}

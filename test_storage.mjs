@@ -42,8 +42,8 @@ try {
   check('uploads bucket exists', buckets.includes('uploads'), buckets.join(','));
 
   await sql`DELETE FROM users WHERE username LIKE 'test%'`;
-  const rA = await registerUser(sql, { firstName: 'Test', lastName: 'Foldera', phrase: 'folder test phrase one' });
-  const rB = await registerUser(sql, { firstName: 'Test', lastName: 'Folderb', phrase: 'folder test phrase two' });
+  const rA = await registerUser(sql, { firstName: 'Test', lastName: 'Foldera', phrase: 'folder phrase one', termsAccepted: true });
+  const rB = await registerUser(sql, { firstName: 'Test', lastName: 'Folderb', phrase: 'folder phrase two', termsAccepted: true });
   userA = rA.user; userB = rB.user;
   check('test users created', rA.ok && rB.ok, JSON.stringify([rA, rB]));
 

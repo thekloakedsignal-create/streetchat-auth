@@ -5,6 +5,7 @@
 // Usage: node load_gateway.mjs [--check] [--limit N]
 import { neon } from '@neondatabase/serverless';
 import fs from 'node:fs';
+import { classifyChunk, costMetadata } from './cost_tiers.mjs';
 
 const GATEWAY = process.env.NEON_AI_GATEWAY_BASE_URL;
 const TOKEN = process.env.NEON_AI_GATEWAY_TOKEN;
@@ -63,6 +64,9 @@ for (let start = 0; start < Math.min(limit, chunks.length); start += BATCH) {
     // carry through per-chunk metadata from chunks.jsonl when present
     // (e.g. private_pay flag for private-pay treatment centers)
     if (c.metadata && typeof c.metadata === 'object') Object.assign(meta, c.metadata);
+    // Cost tier + access flags, same classifier as the backfill
+    // (cost_tiers.mjs) — every new chunk gets tagged at load time.
+    Object.assign(meta, costMetadata(classifyChunk(c.text, c.category, meta, doc.title)));
     await sql.query(
       `INSERT INTO chunks (document_id, chunk_index, text, embedding, model, metadata)
        VALUES ($1,$2,$3,$4::vector,$5,$6) ON CONFLICT (document_id, chunk_index) DO NOTHING`,

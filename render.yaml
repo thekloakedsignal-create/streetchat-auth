@@ -1,0 +1,48 @@
+# Render blueprint for StreetChat.
+# This file does NOT create the service — create the Web Service in the
+# Render dashboard from the streetchat-auth GitHub repo (see DEPLOY.md),
+# or `render blueprint launch` with this file. Free tier is fine for the
+# demo (512 MB RAM, sleeps after 15 min idle, 750 hrs/mo).
+# Env vars are sync: false on purpose: set their values in the Render
+# dashboard (never commit them). Required-now vars must be set before the
+# first deploy; later vars can be added when their keys exist.
+services:
+  - type: web
+    name: streetchat
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      # Required now — the app does not boot without these:
+      - key: DATABASE_URL
+        sync: false
+      - key: TEXTBEE_API_KEY
+        sync: false
+      - key: TEXTBEE_WEBHOOK_SECRET
+        sync: false
+      - key: TEXTBEE_DEVICE_ID
+        sync: false
+      - key: FEATHERLESS_API_KEY
+        sync: false
+      - key: FEATHERLESS_MODEL
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      # Needed later — add when the key exists (see DEPLOY.md):
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: FAL_KEY
+        sync: false
+      - key: POLLINATIONS_API_KEY
+        sync: false
+      # Optional overrides:
+      - key: OPENROUTER_TTS_MODEL
+        sync: false
+      - key: TEXTBEE_PHONE_NUMBER
+        sync: false

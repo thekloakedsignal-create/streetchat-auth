@@ -27,7 +27,17 @@ CREATE TABLE IF NOT EXISTS users (
     -- for web and SMS: after 5 consecutive failures the account pauses
     -- for 15 minutes. A successful login resets the counter.
     failed_attempts INTEGER NOT NULL DEFAULT 0,
-    locked_until TIMESTAMPTZ
+    locked_until TIMESTAMPTZ,
+    -- Onboarding (2026-11-27): a hint question the person wrote to remind
+    -- themselves of their secret phrase (a prompt, never the phrase), the
+    -- Terms of Service acceptance record, and the optional, separate SMS
+    -- opt-in. A phone number is a communication channel, not identity: it
+    -- is stored only when SMS consent was given.
+    hint_question TEXT,
+    terms_accepted_at TIMESTAMPTZ,
+    terms_version TEXT,
+    phone_number TEXT,
+    sms_consent_at TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_username_lower ON users (lower(username));

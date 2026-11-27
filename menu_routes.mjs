@@ -1,0 +1,246 @@
+// StreetChat side-menu API routes. The server mounts this module and calls
+// handleMenuApi with the already-validated web session
+// (session = { userId, ... } or null). It returns
+//   { handled: true, status, json }   — this module answered the request, or
+//   { handled: false }                — not a menu route; the server handles it.
+//
+// Ownership: every lookup is by id AND user_id (see menu.mjs), so an id
+// belonging to another user is indistinguishable from an unknown id:
+// 404 { error: 'not found' }.
+// GET /api/journal returns the caller's PERSONAL journal entries only —
+// never another user's entries, never the general journal (user_id NULL).
+
+import {
+  GOAL_KINDS,
+  GOAL_STATUSES,
+  REMIND_VIA,
+  listStars,
+  addStar,
+  removeStar,
+  listGoals,
+  addGoal,
+  updateGoal,
+  addProgress,
+  listProgress,
+  listContacts,
+  addContact,
+  deleteContact,
+  listAppointments,
+  addAppointment,
+  deleteAppointment,
+} from './menu.mjs';
+
+const RESOURCES = new Set(['stars', 'goals', 'contacts', 'appointments', 'journal']);
+
+function ok(status, json) {
+  return { handled: true, status, json };
+}
+function badRequest(message) {
+  return ok(400, { error: message });
+}
+function notFound() {
+  return ok(404, { error: 'not found' });
+}
+
+function hasText(v) {
+  return typeof v === 'string' && v.trim().length > 0;
+}
+
+function validDate(v) {
+  if (v === undefined || v === null || v === '') return false;
+  return !Number.isNaN(new Date(v).getTime());
+}
+
+function bodyObject(body) {
+  return body && typeof body === 'object' && !Array.isArray(body) ? body : null;
+}
+
+/**
+ * Handle one menu API request.
+ * @param {object} opts
+ * @param {object} opts.sql - Neon serverless client
+ * @param {object|null} opts.session - validated web session { userId, ... } or null
+ * @param {string} opts.method - HTTP method (GET, POST, PATCH, DELETE)
+ * @param {string} opts.pathname - request path, e.g. '/api/goals/abc/progress'
+ * @param {object} [opts.body] - parsed JSON body (for POST/PATCH)
+ */
+export async function handleMenuApi({ sql, session, method, pathname, body }) {
+  const parts = String(pathname ?? '')
+    .split('/')
+    .filter(Boolean);
+  if (parts.length < 2 || parts[0] !== 'api' || !RESOURCES.has(parts[1])) {
+    return { handled: false };
+  }
+  const resource = parts[1];
+  const id = parts[2] ?? null;
+  const sub = parts[3] ?? null;
+  const m = String(method ?? '').toUpperCase();
+
+  if (!session?.userId) {
+    return ok(401, { error: 'not logged in' });
+  }
+  const userId = session.userId;
+
+  try {
+    // --- Stars -------------------------------------------------------------
+    if (resource === 'stars') {
+      if (!id && m === 'GET') return ok(200, { stars: await listStars(sql, userId) });
+      if (!id && m === 'POST') {
+        const b = bodyObject(body);
+        if (!b) return badRequest('request body is required');
+        if (b.documentId == null && b.chunkId == null) {
+          return badRequest('a documentId or chunkId is required');
+        }
+        const star = await addStar(sql, userId, {
+          documentId: b.documentId ?? null,
+          chunkId: b.chunkId ?? null,
+          note: b.note ?? null,
+        });
+        return ok(201, { star });
+      }
+      if (id && !sub && m === 'DELETE') {
+        const removed = await removeStar(sql, userId, id);
+        return removed ? ok(200, { ok: true }) : notFound();
+      }
+      return ok(405, { error: 'method not allowed' });
+    }
+
+    // --- Goals -------------------------------------------------------------
+    if (resource === 'goals') {
+      if (!id && m === 'GET') return ok(200, { goals: await listGoals(sql, userId) });
+      if (!id && m === 'POST') {
+        const b = bodyObject(body);
+        if (!b) return badRequest('request body is required');
+        if (!hasText(b.title)) return badRequest('title is required');
+        if (!GOAL_KINDS.includes(b.kind)) {
+          return badRequest(`kind must be one of ${GOAL_KINDS.join(', ')}`);
+        }
+        if (b.targetDate !== undefined && b.targetDate !== null && !validDate(b.targetDate)) {
+          return badRequest('targetDate is not a valid date');
+        }
+        const goal = await addGoal(sql, userId, {
+          title: b.title,
+          kind: b.kind,
+          targetDate: b.targetDate ?? null,
+        });
+        return ok(201, { goal });
+      }
+      if (id && !sub && m === 'PATCH') {
+        const b = bodyObject(body);
+        if (!b) return badRequest('request body is required');
+        if (b.status !== undefined && !GOAL_STATUSES.includes(b.status)) {
+          return badRequest(`status must be one of ${GOAL_STATUSES.join(', ')}`);
+        }
+        if (b.title !== undefined && !hasText(b.title)) return badRequest('title must not be empty');
+        if (b.targetDate !== undefined && b.targetDate !== null && !validDate(b.targetDate)) {
+          return badRequest('targetDate is not a valid date');
+        }
+        const goal = await updateGoal(sql, userId, id, {
+          status: b.status,
+          title: b.title,
+          targetDate: b.targetDate,
+        });
+        return goal ? ok(200, { goal }) : notFound();
+      }
+      if (id && sub === 'progress' && m === 'POST') {
+        const b = bodyObject(body);
+        if (!b) return badRequest('request body is required');
+        if (!hasText(b.note)) return badRequest('note is required');
+        const progress = await addProgress(sql, userId, id, b.note);
+        return progress ? ok(201, { progress }) : notFound();
+      }
+      if (id && sub === 'progress' && m === 'GET') {
+        const progress = await listProgress(sql, userId, id);
+        return progress ? ok(200, { progress }) : notFound();
+      }
+      return ok(405, { error: 'method not allowed' });
+    }
+
+    // --- Contacts ----------------------------------------------------------
+    if (resource === 'contacts') {
+      if (!id && m === 'GET') return ok(200, { contacts: await listContacts(sql, userId) });
+      if (!id && m === 'POST') {
+        const b = bodyObject(body);
+        if (!b) return badRequest('request body is required');
+        if (!hasText(b.name)) return badRequest('name is required');
+        const contact = await addContact(sql, userId, {
+          name: b.name,
+          phone: b.phone ?? null,
+          role: b.role ?? null,
+          notes: b.notes ?? null,
+        });
+        return ok(201, { contact });
+      }
+      if (id && !sub && m === 'DELETE') {
+        const removed = await deleteContact(sql, userId, id);
+        return removed ? ok(200, { ok: true }) : notFound();
+      }
+      return ok(405, { error: 'method not allowed' });
+    }
+
+    // --- Appointments ------------------------------------------------------
+    if (resource === 'appointments') {
+      if (!id && m === 'GET') {
+        return ok(200, { appointments: await listAppointments(sql, userId) });
+      }
+      if (!id && m === 'POST') {
+        const b = bodyObject(body);
+        if (!b) return badRequest('request body is required');
+        if (!hasText(b.title)) return badRequest('title is required');
+        if (!validDate(b.apptAt)) return badRequest('apptAt is not a valid date');
+        if (b.remindVia !== undefined && b.remindVia !== null && !REMIND_VIA.includes(b.remindVia)) {
+          return badRequest(`remindVia must be one of ${REMIND_VIA.join(', ')}`);
+        }
+        if (b.remindAt !== undefined && b.remindAt !== null && !validDate(b.remindAt)) {
+          return badRequest('remindAt is not a valid date');
+        }
+        const appointment = await addAppointment(sql, userId, {
+          title: b.title,
+          address: b.address ?? null,
+          apptAt: b.apptAt,
+          contactId: b.contactId ?? null,
+          notes: b.notes ?? null,
+          remindVia: b.remindVia ?? 'sms',
+          remindAt: b.remindAt ?? null,
+        });
+        if (!appointment) return badRequest('contact not found');
+        return ok(201, { appointment });
+      }
+      if (id && !sub && m === 'DELETE') {
+        const removed = await deleteAppointment(sql, userId, id);
+        return removed ? ok(200, { ok: true }) : notFound();
+      }
+      return ok(405, { error: 'method not allowed' });
+    }
+
+    // --- Journal (personal entries only) -----------------------------------
+    if (resource === 'journal') {
+      if (!id && m === 'GET') {
+        const rows = await sql`
+          SELECT id, entry_text, entry_type, created_at
+          FROM journal_entries WHERE user_id = ${userId}
+          ORDER BY created_at DESC LIMIT 50`;
+        return ok(200, {
+          entries: rows.map((r) => ({
+            id: r.id,
+            entryText: r.entry_text,
+            entryType: r.entry_type,
+            createdAt: r.created_at,
+          })),
+        });
+      }
+      return ok(405, { error: 'method not allowed' });
+    }
+
+    return { handled: false };
+  } catch (e) {
+    // Validation errors from the data layer are the client's fault (400);
+    // anything else is a server error — never leak internals.
+    const msg = String(e?.message ?? '');
+    if (/required|must be|not a valid date|not found/i.test(msg)) {
+      return badRequest(msg);
+    }
+    console.error('handleMenuApi error:', e);
+    return ok(500, { error: 'internal error' });
+  }
+}

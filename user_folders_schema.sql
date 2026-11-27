@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS user_files (
     bucket TEXT NOT NULL,
     storage_key TEXT NOT NULL,
     filename TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('document', 'image')),
+    kind TEXT NOT NULL CHECK (kind IN ('document', 'image', 'video')),
     mime_type TEXT,
     size_bytes BIGINT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),

@@ -36,6 +36,14 @@ CREATE TABLE IF NOT EXISTS chunks (
     text        TEXT NOT NULL,
     embedding   vector(:EMBED_DIM),
     model       TEXT,
+    -- Cost-tier metadata (see cost_tiers.mjs — the classifier — and
+    -- backfill_cost_tiers.mjs). Street-context retrieval filters and
+    -- orders on these tags; the chat model never sees them directly.
+    --   metadata.cost_tier: 'free' | 'low-cost' | 'paid'
+    --                      | 'private-pay' | 'unknown'
+    --   metadata.no_id_needed: true         — text says no ID required
+    --   metadata.no_insurance_needed: true  — text says no insurance required
+    --   metadata.walk_in: true              — walk-in / drop-in / no appointment
     metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (document_id, chunk_index)

@@ -1,6 +1,7 @@
 // Load a single source_url's chunks (used to recover after an interrupted load).
 import { neon } from '@neondatabase/serverless';
 import fs from 'node:fs';
+import { classifyChunk, costMetadata } from './cost_tiers.mjs';
 const env = {};
 for (const line of fs.readFileSync('.env.local','utf8').split('\n')) {
   const i = line.indexOf('=');
@@ -24,6 +25,8 @@ for (let i=0;i<chunks.length;i++) {
   const c = chunks[i];
   const meta = { source_url: c.source_url, category: c.category };
   if (c.metadata) Object.assign(meta, c.metadata);
+  // Cost tier + access flags, same classifier as the backfill (cost_tiers.mjs).
+  Object.assign(meta, costMetadata(classifyChunk(c.text, c.category, meta, doc.title)));
   await sql.query(`INSERT INTO chunks (document_id, chunk_index, text, embedding, model, metadata) VALUES ($1,$2,$3,$4::vector,$5,$6) ON CONFLICT (document_id, chunk_index) DO NOTHING`,
     [docId, c.chunk_index, c.text, '['+vecs[i].join(',')+']', MODEL, JSON.stringify(meta)]);
 }

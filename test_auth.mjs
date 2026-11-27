@@ -24,15 +24,15 @@ try {
   await sql`DELETE FROM users WHERE username LIKE 'test%'`;
 
   // 1. Register first "Test Person".
-  const r1 = await registerUser(sql, { firstName: 'Test', lastName: 'Person', phrase: 'river stone morning' });
+  const r1 = await registerUser(sql, { firstName: 'Test', lastName: 'Person', phrase: 'river stone morning', termsAccepted: true });
   check('register first Test Person', r1.ok && r1.user.username === 'test person', JSON.stringify(r1));
 
   // 2. Same name + middle initial A -> disambiguator with initial.
-  const r2 = await registerUser(sql, { firstName: 'Test', lastName: 'Person', middleInitial: 'A', phrase: 'desert rain window' });
+  const r2 = await registerUser(sql, { firstName: 'Test', lastName: 'Person', middleInitial: 'A', phrase: 'desert rain window', termsAccepted: true });
   check('duplicate name + middle initial -> test a person', r2.ok && r2.user.username === 'test a person', JSON.stringify(r2));
 
   // 3. Same name + same initial -> numeric disambiguator.
-  const r3 = await registerUser(sql, { firstName: 'Test', lastName: 'Person', middleInitial: 'A', phrase: 'mountain coffee light' });
+  const r3 = await registerUser(sql, { firstName: 'Test', lastName: 'Person', middleInitial: 'A', phrase: 'mountain coffee', termsAccepted: true });
   check('second duplicate -> test a person 2', r3.ok && r3.user.username === 'test a person 2', JSON.stringify(r3));
 
   // 4. Case-insensitive login.
@@ -74,7 +74,7 @@ try {
   check('login works again after lock cleared', l6.ok, JSON.stringify(l6));
 
   // 10. Too-short phrase rejected at registration.
-  const r4 = await registerUser(sql, { firstName: 'Test', lastName: 'Short', phrase: 'abc' });
+  const r4 = await registerUser(sql, { firstName: 'Test', lastName: 'Short', phrase: 'abc', termsAccepted: true });
   check('short phrase rejected', !r4.ok, JSON.stringify(r4));
 } finally {
   await sql`DELETE FROM users WHERE username LIKE 'test%'`;

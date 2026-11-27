@@ -9,7 +9,18 @@ import argon2 from 'argon2';
 export const GENERIC_FAILURE = 'Invalid username or personal phrase.';
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_MINUTES = 15;
-const MIN_PHRASE_LENGTH = 4;
+// Secret phrase rule (Rose, 2026-11-27): 8-20 characters, easy for the
+// person to remember, hard for anyone else to guess.
+export const MIN_PHRASE_LENGTH = 8;
+export const MAX_PHRASE_LENGTH = 20;
+export const PHRASE_ERROR = 'Your secret phrase needs to be 8 to 20 characters long.';
+export const TERMS_VERSION = '2026-11-27';
+
+function validatePhrase(phrase) {
+  const len = String(phrase ?? '').length;
+  if (!phrase || len < MIN_PHRASE_LENGTH || len > MAX_PHRASE_LENGTH) return PHRASE_ERROR;
+  return null;
+}
 
 // Normalize a name part: trim, collapse inner whitespace, lowercase.
 function normPart(s) {
@@ -44,16 +55,35 @@ async function getDummyHash() {
  * Register a person. Returns { ok: true, user: { id, username, displayName } }.
  * Username collision rule, per spec: first + last; if taken, insert the
  * middle initial; if still taken, append a simple number (2, 3, ...).
- * The phrase must be at least 4 characters; nothing else is imposed on it.
+ * The phrase must be 8-20 characters. Terms acceptance is required:
+ * termsAccepted must be true or registration is refused. The hint question
+ * is optional and stored as written (it is a reminder prompt, never the
+ * phrase itself). SMS opt-in is optional and separate from terms: a phone
+ * number is stored only when smsConsent is true; otherwise it is dropped.
  */
-export async function registerUser(sql, { firstName, lastName, middleInitial, phrase }) {
+export async function registerUser(sql, { firstName, lastName, middleInitial, phrase, hintQuestion, termsAccepted, phoneNumber, smsConsent }) {
   const first = normPart(firstName);
   const last = normPart(lastName);
   if (!first || !last) return { ok: false, error: 'First and last name are required.' };
-  if (!phrase || String(phrase).length < MIN_PHRASE_LENGTH) {
-    return { ok: false, error: 'Please choose a personal phrase of at least 4 characters.' };
+  const phraseError = validatePhrase(phrase);
+  if (phraseError) return { ok: false, error: phraseError };
+  if (termsAccepted !== true) {
+    return { ok: false, error: 'Please read and accept the Terms of Service to create an account.' };
   }
   const mid = normPart(middleInitial).slice(0, 1) || null;
+  const hint = typeof hintQuestion === 'string' && hintQuestion.trim()
+    ? hintQuestion.trim()
+    : null;
+  // A phone number is a communication channel, not identity. It is kept
+  // only when the person separately consents to SMS; a number typed
+  // without the SMS checkbox is not stored.
+  const sms = smsConsent === true;
+  const phone = sms && typeof phoneNumber === 'string' && phoneNumber.trim()
+    ? phoneNumber.trim()
+    : null;
+  if (sms && !phone) {
+    return { ok: false, error: 'Add a phone number to turn on text messages, or leave the text-message box unchecked.' };
+  }
 
   const candidates = [];
   candidates.push(normalizeUsername(first, last, null));
@@ -70,8 +100,10 @@ export async function registerUser(sql, { firstName, lastName, middleInitial, ph
   for (const username of candidates) {
     try {
       const rows = await sql`
-        INSERT INTO users (username, display_name, password_hash, middle_initial)
-        VALUES (${username}, ${displayName(first, last, mid)}, ${hash}, ${mid})
+        INSERT INTO users (username, display_name, password_hash, middle_initial,
+          hint_question, terms_accepted_at, terms_version, phone_number, sms_consent_at)
+        VALUES (${username}, ${displayName(first, last, mid)}, ${hash}, ${mid},
+          ${hint}, now(), ${TERMS_VERSION}, ${phone}, ${sms ? new Date() : null})
         RETURNING id, username, display_name`;
       const u = rows[0];
       return { ok: true, user: { id: u.id, username: u.username, displayName: u.display_name } };
@@ -82,6 +114,20 @@ export async function registerUser(sql, { firstName, lastName, middleInitial, ph
     }
   }
   return { ok: false, error: 'Could not create an account. Please try again.' };
+}
+
+/**
+ * Hint lookup: returns the hint question for an account, or null when the
+ * account has no hint on file. Anti-enumeration: an unknown username gets
+ * the exact same response (hintQuestion: null) as an account with no hint,
+ * so the answer never confirms whether the account exists.
+ */
+export async function getHintQuestion(sql, username) {
+  const normalized = normPart(username);
+  if (!normalized) return { ok: true, hintQuestion: null };
+  const rows = await sql`
+    SELECT hint_question FROM users WHERE username = ${normalized}`;
+  return { ok: true, hintQuestion: rows[0]?.hint_question ?? null };
 }
 
 /**
@@ -136,11 +182,10 @@ export async function loginUser(sql, { username, phrase }) {
   };
 }
 
-/** Change the personal phrase after authentication. */
+/** Change the personal phrase after authentication. Same 8-20 rule. */
 export async function changePhrase(sql, { userId, currentPhrase, newPhrase }) {
-  if (!newPhrase || String(newPhrase).length < MIN_PHRASE_LENGTH) {
-    return { ok: false, error: 'Please choose a personal phrase of at least 4 characters.' };
-  }
+  const phraseError = validatePhrase(newPhrase);
+  if (phraseError) return { ok: false, error: phraseError };
   const rows = await sql`SELECT password_hash FROM users WHERE id = ${userId}`;
   if (!rows[0]) return { ok: false, error: 'Account not found.' };
   let valid = false;

@@ -1,0 +1,112 @@
+[
+ {
+  "source_url": "https://dasher.doordash.com/en-us",
+  "title": "DoorDash — Sign up to deliver in the U.S. (Dasher requirements: 21 in CA, any car/scooter/bike, license or ID, SSN for background check, smartphone, same-day pay)",
+  "category": "employment",
+  "fetched_at": "2026-11-27T06:26:36.791172+00:00",
+  "status": "ok",
+  "http_status": 200,
+  "char_count": 6077,
+  "raw_file": "data_money/raw/01_doordash-sign-up-to-deliver-in-the-u-s-dasher-requirements-2.html",
+  "text_file": "data_money/raw/01_doordash-sign-up-to-deliver-in-the-u-s-dasher-requirements-2.txt",
+  "sha256": "b394141b1a50bbca03bbfc6b76503bb89b7b4536f72c2b1f25c654d2ce65bb72"
+ },
+ {
+  "source_url": "https://www.uber.com/us/en/drive/requirements/?city=los-angeles",
+  "title": "Uber — Driver Requirements in the USA (Los Angeles) (23+, 1 yr driving, eligible 4-door vehicle, license, residency, insurance, background screening)",
+  "category": "employment",
+  "fetched_at": "2026-11-27T06:26:39.056577+00:00",
+  "status": "ok",
+  "http_status": 200,
+  "char_count": 3357,
+  "raw_file": "data_money/raw/02_uber-driver-requirements-in-the-usa-los-angeles-23-1-yr-driv.html",
+  "text_file": "data_money/raw/02_uber-driver-requirements-in-the-usa-los-angeles-23-1-yr-driv.txt",
+  "sha256": "eb2c04402549891a232052e9702be55a56bf08fd2037039c338a6334c1234da4"
+ },
+ {
+  "source_url": "https://earnifyhub.com/blog/wonolo-vs-instawork-same-day-gig-work",
+  "title": "Wonolo vs Instawork — Same-Day Gig Work Apps (requirements table: 18+, background check, work authorization, bank account, instant pay fees)",
+  "category": "employment",
+  "fetched_at": "2026-11-27T06:26:41.263529+00:00",
+  "status": "ok",
+  "http_status": 200,
+  "char_count": 16792,
+  "raw_file": "data_money/raw/03_wonolo-vs-instawork-same-day-gig-work-apps-requirements-tabl.html",
+  "text_file": "data_money/raw/03_wonolo-vs-instawork-same-day-gig-work-apps-requirements-tabl.txt",
+  "sha256": "def8887ef8442da0954a7ef66d8b8dab92f207d7b291daa479fd7f528ae58a07"
+ },
+ {
+  "source_url": "https://www.joroute.com/earn/delivery-apps",
+  "title": "JoRoute — Delivery and rideshare apps: how to start (DoorDash, Uber, Lyft, Instacart, Amazon Flex requirements table + what to have ready: license, SSN, bank account)",
+  "category": "employment",
+  "fetched_at": "2026-11-27T06:26:43.943433+00:00",
+  "status": "ok",
+  "http_status": 200,
+  "char_count": 5003,
+  "raw_file": "data_money/raw/04_joroute-delivery-and-rideshare-apps-how-to-start-doordash-ub.html",
+  "text_file": "data_money/raw/04_joroute-delivery-and-rideshare-apps-how-to-start-doordash-ub.txt",
+  "sha256": "1171648f9bc13475aa46cc833337b5e810c7da6685cf80409fbb8d57b0a0757c"
+ },
+ {
+  "source_url": "https://www.capoc.org/addressing-immediate-needs/",
+  "title": "Community Action Partnership of Orange County (CAP OC) — Addressing Immediate Needs (utility assistance, ECIP emergency crisis intervention, call center 714-839-6199)",
+  "category": "emergency-cash",
+  "fetched_at": "2026-11-27T06:26:46.258726+00:00",
+  "status": "ok",
+  "http_status": 200,
+  "char_count": 6295,
+  "raw_file": "data_money/raw/05_community-action-partnership-of-orange-county-cap-oc-address.html",
+  "text_file": "data_money/raw/05_community-action-partnership-of-orange-county-cap-oc-address.txt",
+  "sha256": "7b3487227cfe37136ff845e8e08a07d71b570b84e2ea760f8003754638f8f8a0"
+ },
+ {
+  "source_url": "https://www.sco-oc.org/get-help/homeless-prevention/",
+  "title": "South County Outreach — Homeless Prevention: Rental & Utility Assistance (applications 25th–10th of month, case-by-case, funds paid to landlord/utility not to applicant)",
+  "category": "emergency-cash",
+  "fetched_at": "2026-11-27T06:26:50.961602+00:00",
+  "status": "ok",
+  "http_status": 200,
+  "char_count": 2609,
+  "raw_file": "data_money/raw/06_south-county-outreach-homeless-prevention-rental-utility-ass.html",
+  "text_file": "data_money/raw/06_south-county-outreach-homeless-prevention-rental-utility-ass.txt",
+  "sha256": "64648c7e12d4b2f31f90055a23cd30725389bb4bc54e658c7dce7e5094d5d6ed"
+ },
+ {
+  "source_url": "https://www.shareourselves.org/",
+  "title": "Share Our Selves (SOS), Costa Mesa — food bags, emergency funds, clothing and counseling (949-270-2100)",
+  "category": "emergency-cash",
+  "fetched_at": "2026-11-27T06:26:53.668465+00:00",
+  "status": "ok",
+  "http_status": 200,
+  "char_count": 2891,
+  "raw_file": "data_money/raw/07_share-our-selves-sos-costa-mesa-food-bags-emergency-funds-cl.html",
+  "text_file": "data_money/raw/07_share-our-selves-sos-costa-mesa-food-bags-emergency-funds-cl.txt",
+  "sha256": "1f65a7f1f7655cc097ada69c86f586440f15a0285217607a8ce0c1c3a8a1c3c9"
+ },
+ {
+  "source_url": "https://www.needhelppayingbills.com/html/orange_county_salvation_army_a.html",
+  "title": "Salvation Army Orange County assistance programs — directory summary (Emergency Family Services Offices: emergency rent/utility help if eviction or disconnection notice, one-on-one interview, very limited funds; Family Service Centers with addresses/phones)",
+  "category": "emergency-cash",
+  "fetched_at": "2026-11-27T06:29:19.416503+00:00",
+  "status": "ok",
+  "http_status": null,
+  "char_count": 7540,
+  "raw_file": "data_money/raw/08_salvation-army-orange-county-assistance-programs-directory-s.html",
+  "text_file": "data_money/raw/08_salvation-army-orange-county-assistance-programs-directory-s.txt",
+  "sha256": "b69bb8cc6be6f5d73397609c7f04c6a4bd6e5bb46c9173528cdd754f539735a6",
+  "fetched_via": "browser page-text fetch (site returns 403 to this VM)"
+ },
+ {
+  "source_url": "https://www.needhelppayingbills.com/html/orange_county_st__vincent_de_p.html",
+  "title": "St. Vincent de Paul Orange County assistance programs — directory summary (rent/utility help, furniture, motel vouchers; conferences help people of all faiths; St. Joachim Costa Mesa 949-574-7400)",
+  "category": "emergency-cash",
+  "fetched_at": "2026-11-27T06:29:19.416620+00:00",
+  "status": "ok",
+  "http_status": null,
+  "char_count": 5282,
+  "raw_file": "data_money/raw/09_st-vincent-de-paul-orange-county-assistance-programs-directo.html",
+  "text_file": "data_money/raw/09_st-vincent-de-paul-orange-county-assistance-programs-directo.txt",
+  "sha256": "7b8780167f743bd74a5aec89ffdf96dfbdb50743c26711829e8c3b63894c83b5",
+  "fetched_via": "browser page-text fetch (site returns 403 to this VM)"
+ }
+]

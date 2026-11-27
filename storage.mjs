@@ -16,7 +16,9 @@ export function userPrefix(userId) {
 }
 
 function kindDir(kind) {
-  return kind === 'image' ? 'images' : 'documents';
+  if (kind === 'image') return 'images';
+  if (kind === 'video') return 'videos';
+  return 'documents';
 }
 
 // Strip directories and unsafe characters from a filename. Rejects anything
@@ -29,7 +31,10 @@ export function sanitizeFilename(name) {
 }
 
 function assertKind(kind) {
-  if (kind !== 'document' && kind !== 'image') throw new Error('kind must be "document" or "image".');
+  // 'video' joined 2026-11-27 so a completed OpenRouter video can be saved
+  // into the user's private files like an image (user_files kind check was
+  // extended alongside; see apply_media_provider.mjs).
+  if (kind !== 'document' && kind !== 'image' && kind !== 'video') throw new Error('kind must be "document", "image", or "video".');
   return kind;
 }
 

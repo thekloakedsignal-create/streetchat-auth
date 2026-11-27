@@ -1,0 +1,1 @@
+- [Goodwill OC — Community-Based Services & Direct Placement program guide (phone, locations)](https://transitionca.org/wp-content/uploads/2021/08/Power-of-Work-Inserts_All.pdf) — category: employment

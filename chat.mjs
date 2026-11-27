@@ -1,0 +1,394 @@
+// chat.mjs — StreetChat's brain: one function that turns a message into a reply.
+//
+//   chat({ userId, message, history }) ->
+//     { reply, sources, journalUsed, sufficient, topSimilarity }
+//
+// The flow (plain RAG — Retrieval-Augmented Generation, nothing more):
+//   0. Gate (gate.mjs): does this message call for information or a
+//      resource, or is it just conversation? Semantic similarity to NEED
+//      vs CHAT examples decides; keywords only aid the score. Plain
+//      conversation skips retrieval entirely — no RAG query, no web
+//      search — the model just talks, with journals + history. When in
+//      doubt, retrieve.
+//   1. Resolve the user (display name) from auth.mjs when a userId is given.
+//   2. RAG retrieval (rag.mjs) + live web (live.mjs, Tavily), in PARALLEL:
+//      the tiny EMBEDDING model (qwen3-embedding-0-6b, 0.6B, via the Neon
+//      AI Gateway) turns the message into numbers; vector search over the
+//      database applies the metadata tag filters (cost_tier, no_id_needed,
+//      walk_in) with the street-context defaults (free first, paid
+//      excluded); Tavily searches the live web at the same time. The chat
+//      model never searches tags and never reads embeddings — retrieval
+//      is the system's job, generation is the model's job.
+//   3. Journal context (journals.mjs): the personal journal for this user
+//      and the general journal, both by embedding similarity + recency.
+//      The gate's message embedding is reused, so the gateway is called
+//      once for the whole turn (twice when the gate skips retrieval and
+//      journals embed the message themselves).
+//   4. Prompt (prompt.mjs): persona + journals + RAG chunks + live results
+//      + history. When retrieval was skipped, no RAG block at all.
+//   5. Model (model.mjs): RoseG/StreetChat — the fine-tuned Qwen 9B on
+//      Featherless AI, via LangChain ChatOpenAI (OpenAI-compatible
+//      baseURL). It is the ONLY chat model in the system: no other chat
+//      model, no small Qwen, nothing else that talks. It answers ONLY
+//      from the retrieved chunks.
+//
+// If FEATHERLESS_API_KEY or FEATHERLESS_MODEL is missing, chat() fails
+// immediately with a clear error naming the missing env var — never a fake
+// reply, never a hardcoded fallback answer. The live model call is blocked
+// until Rose provides the Featherless key + model ID.
+//
+// A streaming variant (chatStream) yields reply chunks as they arrive.
+import { loadEnv } from './env.mjs';
+import { retrieveRagWithLive } from './live.mjs';
+import { needsRetrieval } from './gate.mjs';
+import { buildChatPrompt } from './prompt.mjs';
+import { getJournalContext } from './journals.mjs';
+import { getFeatherlessModel } from './model.mjs';
+import { getUserById } from './auth.mjs';
+import { neon } from '@neondatabase/serverless';
+
+function getEnv(overrides) {
+  return { ...loadEnv(), ...(overrides ?? {}) };
+}
+
+// Gate + retrieval + journals for one turn, shared by chat() and
+// chatStream(). Returns { gate, rag, journals } where rag is null when
+// the gate skipped retrieval (plain conversation — no RAG, no Tavily).
+// The gate's message embedding is reused for the RAG search and the
+// journals, so a retrieving turn embeds the message once.
+async function gatherContext({ message, topK, category, userId, envObj }) {
+  const gate = await needsRetrieval(message, { env: envObj });
+  if (!gate.retrieve) {
+    const journals = await getJournalContext({
+      userId,
+      queryText: message,
+      limit: 3,
+      env: envObj,
+    });
+    return { gate, rag: null, journals };
+  }
+  const rag = await retrieveRagWithLive({
+    query: message,
+    topK,
+    category,
+    queryEmbedding: gate.queryEmbedding ?? undefined,
+    env: envObj,
+  });
+  const journals = await getJournalContext({
+    userId,
+    queryEmbedding: rag.queryEmbedding,
+    limit: 3,
+    env: envObj,
+  });
+  return { gate, rag, journals };
+}
+
+function promptFor({ user, journals, rag, history, userFacts, message, gate }) {
+  return buildChatPrompt({
+    user,
+    journalUser: journals.personal,
+    journalGeneral: journals.general,
+    ragChunks: rag ? rag.chunks : [],
+    history,
+    userFacts,
+    message,
+    ragConfidence: rag ? rag.confidence : 'none',
+    paidFallbackNote: rag ? rag.paidFallbackNote : null,
+    live: rag ? rag.live : null,
+    retrievalSkipped: !gate.retrieve,
+  });
+}
+
+// The model sometimes wraps its reasoning in <think>...</think> blocks.
+// Those are reasoning, not the answer: strip them before the reply
+// reaches the person. Two shapes occur (verified live 2026-11-26):
+//   - a proper <think>...</think> block, and
+//   - the thinking text with only a closing </think> — the opening tag
+//     never arrives in `content` (the server drops it), so the block is
+//     recognized by its closing tag. Everything up to the first </think>
+//     is dropped, but only when it appears near the start (within the
+//     first 2000 chars) so a stray tag can never eat a real answer.
+export function stripThinkBlocks(text) {
+  let out = String(text ?? '');
+  out = out.replace(/<think>[\s\S]*?<\/think>/gi, '');
+  const closeIdx = out.search(/<\/think>/i);
+  if (closeIdx >= 0 && closeIdx < 2000) out = out.slice(closeIdx + '</think>'.length);
+  out = out.replace(/<think>[\s\S]*$/gi, '');
+  return out;
+}
+
+// The fine-tuned model sometimes thinks out loud in-band ("Okay, the user
+// is asking...", "I should...") before answering. The prompt tells it not
+// to; when it does anyway and an answer follows, strip the leading thinking
+// paragraphs so the person only sees the answer. The strip only applies
+// when at least 50 characters of non-thinking text remain — if the model
+// only thought and never answered, nothing is hidden, and the reply is
+// what it is (that case needs a prompt/decoding fix, not a stripper).
+const THINK_OPENERS = [
+  /^(okay,?\s+)?(the\s+)?user\s+(is\s+asking|asked|wants?|needs?|is\s+looking|probably)\b.{0,600}?\n\n/is,
+  /^(let me think|i should|i need to|first,?\s+(the\s+)?user\b).{0,600}?\n\n/is,
+];
+
+function stripThinkingRaw(text) {
+  let out = String(text ?? '');
+  for (let i = 0; i < 3; i++) {
+    let stripped = out;
+    for (const re of THINK_OPENERS) {
+      const m = stripped.match(re);
+      if (m) {
+        stripped = stripped.slice(m[0].length).trim();
+        break;
+      }
+    }
+    if (stripped === out) break;
+    out = stripped;
+  }
+  return out;
+}
+
+export function stripThinking(text) {
+  const stripped = stripThinkingRaw(text);
+  return stripped.length >= 50 ? stripped : String(text ?? '');
+}
+
+// True when the reply is only thinking out loud, with no answer after it
+// (e.g. "Hmm, the user is asking where to get Narcan... I should give
+// them the practical options!" and then nothing). The model sometimes
+// treats the thinking preamble as a complete turn and stops.
+export function isThinkingOnly(text) {
+  const withoutThink = stripThinkBlocks(text);
+  return stripThinkingRaw(withoutThink).length < 50;
+}
+
+// Collapse degenerate repetition: runs of 4+ identical punctuation marks
+// ("!!!!...") or the same word 4+ times in a row. The fine-tuned model
+// occasionally degenerates into such a loop instead of stopping; this is
+// a display guard, not an edit of what the model said — it only removes
+// the runaway repetition.
+export function cleanReply(text) {
+  let out = String(text ?? '');
+  out = stripThinkBlocks(out);
+  out = stripThinking(out);
+  out = out.replace(/([^\w\s])\1{3,}/g, '$1');
+  out = out.replace(/\b(\w+)(\s+\1){3,}\b/gi, '$1');
+  return out.trim();
+}
+
+function replyText(res) {
+  // Reasoning (if the server returns it) lives in additional_kwargs or in
+  // content blocks of type 'reasoning' — never in what the user sees.
+  // Only plain text blocks reach the reply.
+  const c = res.content;
+  let text;
+  if (typeof c === 'string') text = c;
+  else if (Array.isArray(c)) {
+    text = c
+      .map((p) => {
+        if (typeof p === 'string') return p;
+        if (p && p.type === 'text') return p.text ?? '';
+        return ''; // skip 'reasoning' and any other non-text block
+      })
+      .join('');
+  } else text = String(c ?? '');
+  return cleanReply(text);
+}
+
+function publicSources(chunks) {
+  return (chunks ?? []).map((c) => ({
+    title: c.title,
+    category: c.category,
+    sourceUrl: c.sourceUrl,
+    similarity: c.similarity,
+    snippet: String(c.text ?? '').slice(0, 300),
+  }));
+}
+
+// --- Phone-number verification -------------------------------------------
+// The model sometimes invents a plausible-looking phone number (wrong
+// digits, right shape) even though the prompt says to use only numbers
+// from the sources. A wrong number is the worst failure for this app —
+// someone calls it in a crisis. So every phone-like string in the reply
+// is checked against the retrieved chunks (digit-normalized, so format
+// differences don't matter) plus the safety numbers from the persona.
+// Any number that isn't in either gets flagged, not silently served:
+// the reply gains a plain "couldn't verify this number — double-check
+// before you call" note, and the caller gets the list in
+// `unverifiedNumbers`. This is a guard, not a cure — the durable fix is
+// grounding-focused examples in the SFT corpus.
+const TRUSTED_NUMBERS = new Set([
+  '911', '988',
+  '8004843731', // Never Use Alone
+  '8009720590', // SafeSpot
+  '8556254657', // OC Links
+  '7149539373', // Phoenix House Santa Ana (business hours)
+  '7147520854', // Phoenix House Santa Ana (after hours)
+]);
+
+function normalizeDigits(s) {
+  const d = String(s ?? '').replace(/\D/g, '');
+  return d.length === 11 && d.startsWith('1') ? d.slice(1) : d;
+}
+
+function extractPhoneNumbers(text) {
+  const found = new Map();
+  for (const m of String(text ?? '').matchAll(/(?:\+?1[-. ]?)?\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4}/g)) {
+    const digits = normalizeDigits(m[0]);
+    if (digits.length === 10) found.set(digits, m[0]);
+  }
+  return found;
+}
+
+export function verifyPhoneNumbers(reply, chunks) {
+  const inSources = new Set();
+  for (const c of chunks ?? []) {
+    for (const m of String(c.text ?? '').matchAll(/(?:\+?1[-. ]?)?\(?\d{3}\)?[-. ]?\d{3}[-. ]?\d{4}/g)) {
+      const digits = normalizeDigits(m[0]);
+      if (digits.length === 10) inSources.add(digits);
+    }
+  }
+  const inReply = extractPhoneNumbers(reply);
+  const unverified = [];
+  for (const [digits, shown] of inReply) {
+    if (!inSources.has(digits) && !TRUSTED_NUMBERS.has(digits)) {
+      unverified.push({ digits, shown });
+    }
+  }
+  return unverified;
+}
+
+/**
+ * One chat turn.
+ *
+ * @param {object} opts
+ * @param {string|null} [opts.userId] - the user's UUID (null = anonymous; no personal journal)
+ * @param {string} opts.message - the user's message
+ * @param {Array} [opts.history] - prior turns [{ role: 'user'|'assistant', content }]
+ * @param {number} [opts.topK=8] - RAG chunks to retrieve
+ * @param {string} [opts.category] - per-category RAG filter
+ * @param {object} [opts.userFacts] - small facts for the prompt, e.g. { notes: [...] }
+ * @param {object} [opts.env] - env overrides (defaults to loadEnv())
+ * @returns {Promise<{reply, sources, journalUsed, sufficient, topSimilarity, user,
+ *   retrieved, gate, live}>} — retrieved=false when the gate skipped
+ *   retrieval (plain conversation); gate carries the reason + scores;
+ *   live carries the Tavily/re-fetch summary when retrieval ran.
+ */
+export async function chat({ userId = null, message, history = [], topK = 8, category = null, userFacts = null, env = null } = {}) {
+  if (!message || !String(message).trim()) throw new Error('chat: message is required.');
+  const envObj = getEnv(env);
+
+  // Fail fast on the model before spending a gateway call on retrieval.
+  const model = getFeatherlessModel(envObj);
+
+  let user = null;
+  if (userId) {
+    const sql = neon(envObj.DATABASE_URL);
+    user = await getUserById(sql, userId);
+  }
+
+  const { gate, rag, journals } = await gatherContext({ message, topK, category, userId, envObj });
+
+  const messages = promptFor({ user, journals, rag, history, userFacts, message, gate });
+
+  const res = await model.invoke(messages);
+  let reply = replyText(res);
+  let retries = 0;
+  let thinkingOnly = isThinkingOnly(reply);
+  // The model sometimes answers with only a thinking preamble and stops.
+  // One retry with a warmer temperature usually gets the direct answer.
+  // If the retry also only thinks, return it anyway and flag it — the
+  // caller (and the report) can see it happened instead of silently
+  // serving a non-answer.
+  if (thinkingOnly) {
+    const retryModel = getFeatherlessModel(envObj, { temperature: 0.7 });
+    const retryRes = await retryModel.invoke(messages);
+    const retryReply = replyText(retryRes);
+    retries = 1;
+    if (!isThinkingOnly(retryReply)) {
+      reply = retryReply;
+      thinkingOnly = false;
+    } else {
+      reply = retryReply;
+    }
+  }
+
+  // Phone-number guard: flag any number in the reply that isn't in the
+  // retrieved sources (or the persona's safety numbers). On a skipped
+  // turn there are no sources, so any number the model gives is flagged.
+  const unverifiedNumbers = verifyPhoneNumbers(reply, rag ? rag.chunks : []);
+  if (unverifiedNumbers.length) {
+    const shown = unverifiedNumbers.map((n) => n.shown).join(', ');
+    reply = `${reply}\n\nHeads up: I couldn't verify this number in my sources — please double-check it before you call: ${shown}.`;
+  }
+
+  return {
+    reply,
+    sources: publicSources(rag ? rag.chunks : []),
+    journalUsed: { personal: journals.personal.length, general: journals.general.length },
+    sufficient: rag ? rag.sufficient : false,
+    confidence: rag ? rag.confidence : 'none',
+    topSimilarity: rag ? rag.topSimilarity : 0,
+    hotlinesMatched: rag ? rag.hotlinesMatched : [],
+    retrieved: gate.retrieve,
+    gate: {
+      reason: gate.reason,
+      needSim: gate.semantic?.needSim ?? null,
+      chatSim: gate.semantic?.chatSim ?? null,
+      margin: gate.semantic?.margin ?? null,
+      keywordBoost: gate.semantic?.keywordBoost ?? 0,
+    },
+    live: rag
+      ? { source: rag.live.source, searched: rag.live.searched, results: rag.live.results.length, note: rag.live.note }
+      : null,
+    retries,
+    thinkingOnly,
+    unverifiedNumbers,
+    user: user ? { id: user.id, username: user.username, displayName: user.display_name } : null,
+  };
+}
+
+/**
+ * Streaming variant. Yields reply text chunks as they arrive from the model.
+ * Same retrieval + prompt as chat(); the returned value is an async generator.
+ * Usage: for await (const piece of chatStream({...})) process.stdout.write(piece);
+ */
+export async function* chatStream({ userId = null, message, history = [], topK = 8, category = null, userFacts = null, env = null } = {}) {
+  if (!message || !String(message).trim()) throw new Error('chatStream: message is required.');
+  const envObj = getEnv(env);
+  const model = getFeatherlessModel(envObj);
+
+  let user = null;
+  if (userId) {
+    const sql = neon(envObj.DATABASE_URL);
+    user = await getUserById(sql, userId);
+  }
+
+  const { gate, rag, journals } = await gatherContext({ message, topK, category, userId, envObj });
+
+  const messages = promptFor({ user, journals, rag, history, userFacts, message, gate });
+
+  const stream = await model.stream(messages);
+  for await (const chunk of stream) {
+    yield replyText(chunk);
+  }
+}
+
+// CLI smoke check: verifies the missing-key error path without a live call.
+//   node chat.mjs "where can I get Narcan?"
+// With FEATHERLESS_API_KEY + FEATHERLESS_MODEL set, this does a real turn.
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const message = process.argv[2];
+  if (!message) {
+    console.error('Usage: node chat.mjs "your message"');
+    process.exit(1);
+  }
+  try {
+    const out = await chat({ message });
+    console.log(out.reply);
+    console.log('\n--- sources ---');
+    for (const s of out.sources) console.log(`[${s.similarity.toFixed(3)}] ${s.title} (${s.category}) — ${s.sourceUrl}`);
+    console.log(`journal used: personal=${out.journalUsed.personal} general=${out.journalUsed.general} | sufficient=${out.sufficient}`);
+  } catch (e) {
+    console.error(`ERROR: ${e.message}`);
+    process.exit(1);
+  }
+}

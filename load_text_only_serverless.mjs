@@ -34,6 +34,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { neon } from '@neondatabase/serverless';
+import { classifyChunk, costMetadata } from './cost_tiers.mjs';
 
 const base = path.dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
@@ -123,7 +124,8 @@ for (const [i, c] of chunks.entries()) {
   const rows = await sql`
     INSERT INTO chunks (document_id, chunk_index, text, embedding, model, metadata)
     VALUES (${docId}, ${c.chunk_index}, ${c.text}, NULL, NULL,
-            ${JSON.stringify({ source_url: c.source_url, category: c.category, embedding_pending: true })}::jsonb)
+            ${JSON.stringify({ source_url: c.source_url, category: c.category, embedding_pending: true,
+              ...costMetadata(classifyChunk(c.text, c.category, c.metadata ?? {}, docByUrl.get(c.source_url)?.title ?? '')) })}::jsonb)
     ON CONFLICT (document_id, chunk_index) DO NOTHING RETURNING id`;
   if (rows.length) chunksInserted++;
   else chunksSkipped++;

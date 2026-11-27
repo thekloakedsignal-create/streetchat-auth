@@ -29,6 +29,7 @@
 // the main agent schedules it.
 import { neon } from '@neondatabase/serverless';
 import fs from 'node:fs';
+import { classifyChunk, costMetadata } from './cost_tiers.mjs';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 
@@ -187,7 +188,8 @@ for (let start = 0; start < chunks.length; start += 20) {
     const vecStr = '[' + vecs[i].join(',') + ']';
     await sql.query(
       `INSERT INTO chunks (document_id, chunk_index, text, embedding, model, metadata) VALUES ($1,$2,$3,$4::vector,$5,$6)`,
-      [docId, start + i, batch[i], vecStr, MODEL, JSON.stringify({ source_url: found.url, category: 'housing-listings' })]);
+      [docId, start + i, batch[i], vecStr, MODEL, JSON.stringify({ source_url: found.url, category: 'housing-listings',
+        ...costMetadata(classifyChunk(batch[i], 'housing-listings', {}, title)) })]);
     embedded++;
   }
   console.log(`embedded ${embedded}/${chunks.length}`);

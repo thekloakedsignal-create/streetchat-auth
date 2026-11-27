@@ -262,6 +262,10 @@
       .attach-chip{display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); background:var(--surface); color:var(--ink); padding:6px 8px; font-size:.85rem; max-width:100%}
       .attach-chip span{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:180px}
       .attach-chip button{border:0; background:transparent; color:var(--ink); cursor:pointer; font-size:1rem; padding:0 2px}
+      .peer-text{width:100%; font:inherit; padding:10px; border:1.5px solid var(--line); background:var(--surface); color:var(--ink); resize:vertical; min-height:110px; margin-top:8px}
+      .peer-status{margin:6px 0 0; font-size:.9rem; color:var(--muted)}
+      .peer-item{border:1px solid var(--line); padding:10px; margin-top:8px}
+      .peer-item p{margin:4px 0; white-space:pre-wrap}
       .voice-panel{border:2px solid var(--magenta); background:var(--surface); padding:14px; margin-top:12px}
       .voice-panel[hidden]{display:none}
       .voice-panel-head{display:flex; align-items:center; gap:10px}
@@ -726,6 +730,7 @@
           <button class="nav-item" type="button" data-view="goals"><span class="nav-icon">◎</span><span class="nav-text"><b>Goals</b></span></button>
           <button class="nav-item" type="button" data-view="contacts"><span class="nav-icon">◉</span><span class="nav-text"><b>Address Book</b></span></button>
           <button class="nav-item" type="button" data-view="calendar"><span class="nav-icon">▦</span><span class="nav-text"><b>Calendar</b></span></button>
+          <button class="nav-item" type="button" data-view="peer"><span class="nav-icon">🗣</span><span class="nav-text"><b>Peer advice</b></span></button>
         </nav>
         <div class="drawer-foot">
           Need help right now?<br>
@@ -906,6 +911,41 @@
           <div class="empty" id="eventEmpty">Nothing coming up yet.<br>Add your next appointment above so StreetChat can remind you in chat.</div>
         </section>
 
+
+        <!-- PEER ADVICE -->
+        <section class="view" id="view-peer" hidden>
+          <div class="view-head"><div><h2>Peer advice</h2><p class="muted">From people who've been through it. Your name and account are never tied to what you share.</p></div></div>
+
+          <div class="card">
+            <h3>Review and offer suggestions for StreetChat</h3>
+            <p class="muted">Got an idea how StreetChat can improve or do you have an idea for a helpful feature? Please share it! Your name and account won't be tied to your feedback.</p>
+            <textarea class="peer-text" id="peerText-feedback" rows="4" aria-label="Your idea for StreetChat"></textarea>
+            <p class="peer-status" id="peerStatus-feedback"></p>
+            <button class="btn" type="button" data-peer-submit="feedback">Share it</button>
+          </div>
+
+          <div class="card">
+            <h3>Suggest a resource</h3>
+            <p class="muted">Do you know of a great OC resource StreetChat knowledge base doesn't cover? Please share it. Be sure to include the name, location, services provided, why it's helpful and how to access it. If you don't have all the details, don't worry. Just share what you know.</p>
+            <textarea class="peer-text" id="peerText-resource" rows="4" aria-label="A resource to suggest"></textarea>
+            <p class="peer-status" id="peerStatus-resource"></p>
+            <button class="btn" type="button" data-peer-submit="resource">Share it</button>
+          </div>
+
+          <div class="card">
+            <h3>Leave a review for an organization or service</h3>
+            <p class="muted">Have a bad experience somewhere others should know about? Is there a particular organization that does something better than others? Leave an honest review of an Orange County resource to help others in similar situations. Your name and account will not be connected to the review. You may name organization but please do not disclose specific people by name or other identifying factors. For person specific complaints, StreetChat can help you with an official dispute. Please do not use profanity or hate speech in the review, but please do be open honest about what you experienced. Be sure to include the name of the company and service, what stood out about it, why it's great or terrible, your story, and how it could be improved, or what they do differently that made it better for you.</p>
+            <textarea class="peer-text" id="peerText-review" rows="4" aria-label="Your review of an organization or service"></textarea>
+            <p class="peer-status" id="peerStatus-review"></p>
+            <button class="btn" type="button" data-peer-submit="review">Share it</button>
+          </div>
+
+          <div class="card" id="peerMod" hidden>
+            <h3>Submissions to review</h3>
+            <p class="muted">Only you see this. Approve what should be kept; reject deletes it.</p>
+            <div id="peerModList"></div>
+          </div>
+        </section>
       </div>
     </main>
 
@@ -1034,7 +1074,7 @@
 
         /* ===== Drawer & view switching ===== */
         var drawer=document.getElementById('drawer'), backdrop=document.getElementById('drawerBackdrop'), menuBtn=document.getElementById('menuBtn');
-        var viewNames=['chat','starred','studio','journal','goals','contacts','calendar'];
+        var viewNames=['chat','starred','studio','journal','goals','contacts','calendar','peer'];
         function openDrawer(){ drawer.classList.add('open'); backdrop.classList.add('open'); drawer.setAttribute('aria-hidden','false'); menuBtn.setAttribute('aria-expanded','true'); var dl=document.getElementById('drawerLang'); if(dl) dl.hidden = !signedIn; }
         function closeDrawer(){ drawer.classList.remove('open'); backdrop.classList.remove('open'); drawer.setAttribute('aria-hidden','true'); menuBtn.setAttribute('aria-expanded','false'); }
         menuBtn.addEventListener('click', openDrawer);
@@ -1044,7 +1084,7 @@
 
         var choiceShownOnce=false;
         function showView(name){
-          if(anonMode && name!=='chat'){
+          if(anonMode && name!=='chat' && name!=='peer'){
             if(!choiceShownOnce){ choiceShownOnce=true; showChoiceDialog(); }
             else { closeDrawer(); addMsg(STR[currentLang].loginToUse,'bot'); }
             return;
@@ -1055,8 +1095,58 @@
           closeDrawer(); window.scrollTo(0,0);
           if(name==='chat'){ insideInput.focus(); }
           if(name==='journal'){ loadJournal(); }
+          if(name==='peer' && signedIn){ loadPeerModeration(); }
         }
         document.querySelectorAll('#drawerNav .nav-item').forEach(function(btn){ btn.addEventListener('click', function(){ showView(btn.getAttribute('data-view')); }); });
+
+        /* ===== Peer advice ===== */
+        function peerKindLabel(kind){ return kind==='feedback' ? 'StreetChat idea' : kind==='resource' ? 'Resource suggestion' : 'Organization review'; }
+        document.querySelectorAll('[data-peer-submit]').forEach(function(btn){
+          btn.addEventListener('click', function(){
+            var kind=btn.getAttribute('data-peer-submit');
+            var ta=document.getElementById('peerText-'+kind);
+            var st=document.getElementById('peerStatus-'+kind);
+            var text=ta ? ta.value.trim() : '';
+            if(!text){ if(st) st.textContent = currentLang==='es' ? 'Escribe algo primero.' : 'Write something first.'; return; }
+            btn.disabled=true;
+            apiPost('/api/peer-advice', {kind:kind, text:text}).then(function(r){
+              btn.disabled=false;
+              if(r.reached && r.ok){
+                if(ta) ta.value='';
+                if(st) st.textContent = currentLang==='es' ? 'Gracias — llegó, y no lleva tu nombre.' : 'Thanks — got it, and it carries no name.';
+              } else if(st) {
+                st.textContent = currentLang==='es' ? 'No se pudo enviar — inténtalo de nuevo.' : "Couldn't send it — please try again.";
+              }
+            });
+          });
+        });
+        function loadPeerModeration(){
+          var mod=document.getElementById('peerMod'), list=document.getElementById('peerModList');
+          if(!mod || !list) return;
+          fetch(API_BASE+'/api/peer-advice/pending', {credentials:'include'}).then(function(res){
+            if(!res.ok){ mod.hidden=true; return null; }
+            return res.json().catch(function(){ return null; });
+          }).then(function(data){
+            if(!data || !data.ok || !Array.isArray(data.items) || !data.items.length){ mod.hidden=true; return; }
+            mod.hidden=false;
+            list.innerHTML='';
+            data.items.forEach(function(it){
+              var d=document.createElement('div'); d.className='peer-item';
+              var h=document.createElement('b'); h.textContent=peerKindLabel(it.kind); d.appendChild(h);
+              var p=document.createElement('p'); p.textContent=it.text; d.appendChild(p);
+              var row=document.createElement('div'); row.className='row';
+              var ok=document.createElement('button'); ok.type='button'; ok.className='btn small'; ok.textContent='Approve';
+              ok.addEventListener('click', function(){ reviewPeerItem(it.id,'approve'); });
+              var no=document.createElement('button'); no.type='button'; no.className='btn ghost small'; no.textContent='Reject';
+              no.addEventListener('click', function(){ reviewPeerItem(it.id,'reject'); });
+              row.appendChild(ok); row.appendChild(no); d.appendChild(row);
+              list.appendChild(d);
+            });
+          }).catch(function(){ mod.hidden=true; });
+        }
+        function reviewPeerItem(id, action){
+          apiPost('/api/peer-advice/review', {id:id, action:action}).then(function(){ loadPeerModeration(); });
+        }
 
         /* ===== Language & Voice (English / Español · Voice 1 / Voice 2) ===== */
         var currentLang='en', currentVoice='1';
@@ -1066,7 +1156,7 @@
         };
         var GREETING={en:"Hey — I'm StreetChat. Ask me about shelter, food, rides, benefits, pets, or how to file a complaint. Straight answers, no judgment. Tap Menu for phone numbers, your starred resources, journal, goals, contacts and calendar.",es:"Hola — soy StreetChat. Pregúntame sobre refugio, comida, transporte, beneficios, mascotas o cómo presentar una queja. Respuestas directas, sin juicios. Toca Menú para los números de teléfono, tus recursos guardados, diario, metas, contactos y calendario."};
         var SAMPLE={en:"Hey, I'm StreetChat. I can help with shelter, free Narcan, rides, and benefits in Orange County — straight answers, no judgment.",es:"Hola, soy StreetChat. Puedo ayudarte con refugio, Narcan gratis, transporte y beneficios en el Condado de Orange — respuestas directas, sin juicios."};
-        var NAV_T={en:{chat:'Ask StreetChat',starred:'Starred',studio:'Studio',journal:'Journal',goals:'Goals',contacts:'Address Book',calendar:'Calendar'},es:{chat:'Pregunta a StreetChat',starred:'Guardados',studio:'Estudio',journal:'Diario',goals:'Metas',contacts:'Libreta de Direcciones',calendar:'Calendario'}};
+        var NAV_T={en:{chat:'Ask StreetChat',starred:'Starred',studio:'Studio',journal:'Journal',goals:'Goals',contacts:'Address Book',calendar:'Calendar',peer:'Peer advice'},es:{chat:'Pregunta a StreetChat',starred:'Guardados',studio:'Estudio',journal:'Diario',goals:'Metas',contacts:'Libreta de Direcciones',calendar:'Calendario',peer:'Consejos de pares'}};
         var HEAD_T={'#view-starred .view-head h2':['★ Starred Resources','★ Recursos Guardados'],'#view-studio .view-head h2':['Creative Studio','Estudio Creativo'],'#view-journal .view-head h2':['Journal','Diario'],'#view-goals .view-head h2':['Goals & Progress','Metas y Progreso'],'#view-contacts .view-head h2':['Address Book','Libreta de Direcciones'],'#view-calendar .view-head h2':['Calendar','Calendario']};
         /* ===== Speech =====
            The gentle voices (Voice 1 / Voice 2) are the server's HeyGen

@@ -21,6 +21,7 @@ import {
 import { loginUser, registerUser, getHintQuestion, getUserById, acceptSmsTerms, needsSmsTerms, GENERIC_FAILURE } from './auth.mjs';
 import { handleIncomingSms, createTextbeeClient } from './sms.mjs';
 import { chat, normalizeAttachments } from './chat.mjs';
+import { submitPeerAdvice, listPendingPeerAdvice, reviewPeerAdvice } from './peer_advice.mjs';
 import { summarizeToJournal } from './journals.mjs';
 import { synthesizeSpeech } from './media.mjs';
 
@@ -46,6 +47,25 @@ function anonChatAllowed(ip) {
   hits.push(now);
   anonChatHits.set(ip, hits);
   return true;
+}
+const PEER_ADVICE_MAX_PER_HOUR = 10;
+const PEER_ADVICE_WINDOW_MS = 60 * 60 * 1000;
+const peerAdviceHits = new Map();
+function peerAdviceAllowed(ip) {
+  const now = Date.now();
+  const hits = (peerAdviceHits.get(ip) ?? []).filter((t) => now - t < PEER_ADVICE_WINDOW_MS);
+  if (hits.length >= PEER_ADVICE_MAX_PER_HOUR) {
+    peerAdviceHits.set(ip, hits);
+    return false;
+  }
+  hits.push(now);
+  peerAdviceHits.set(ip, hits);
+  return true;
+}
+// Only Rose moderates peer advice. The server is the authority — the
+// page never decides who is Rose.
+function isRoseAdmin(user) {
+  return Boolean(user && typeof user.username === 'string' && user.username.trim().toLowerCase() === 'rose loops');
 }
 // Render terminates TLS and forwards the client IP in X-Forwarded-For.
 function clientIp(req) {
@@ -557,6 +577,83 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           topSimilarity: out.topSimilarity,
           unverifiedNumbers: out.unverifiedNumbers,
         });
+        return;
+      }
+
+      // --- Peer advice: POST /api/peer-advice {kind, text} ---
+      // Anonymous, no login required, no identity stored — the person's
+      // name and account are never attached to the row. Rate-limited per
+      // IP. Stored as 'pending' until Rose approves it.
+      if (req.method === 'POST' && url.pathname === '/api/peer-advice') {
+        if (!peerAdviceAllowed(clientIp(req))) {
+          sendJson(res, 429, { error: 'Too many notes — please wait a while and try again.' });
+          return;
+        }
+        const parsed = await readJsonBody(req);
+        if (parsed.error) {
+          sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
+          return;
+        }
+        const body = parsed.body ?? {};
+        try {
+          const out = await submitPeerAdvice(sql, { kind: body.kind, text: body.text });
+          sendJson(res, 200, { ok: true, id: out.id });
+        } catch (e) {
+          const msg = String(e?.message ?? e);
+          if (msg === 'invalid kind' || msg === 'empty text') sendJson(res, 400, { error: msg });
+          else if (msg === 'text too long') sendJson(res, 413, { error: msg });
+          else throw e;
+        }
+        return;
+      }
+
+      // --- Peer advice moderation: GET /api/peer-advice/pending ---
+      // Rose only. Returns pending submissions (oldest first) for her to
+      // approve or reject. Anyone else gets 403.
+      if (req.method === 'GET' && url.pathname === '/api/peer-advice/pending') {
+        const session = await getWebSession(sql, req);
+        if (!session) {
+          sendJson(res, 401, { error: 'not logged in' });
+          return;
+        }
+        const user = await getUserById(sql, session.userId);
+        if (!isRoseAdmin(user)) {
+          sendJson(res, 403, { error: 'not allowed' });
+          return;
+        }
+        const items = await listPendingPeerAdvice(sql);
+        sendJson(res, 200, { ok: true, items });
+        return;
+      }
+
+      // --- Peer advice moderation: POST /api/peer-advice/review ---
+      // Rose only. {id, action: 'approve'|'reject'}. Reject deletes the
+      // row entirely — reject = deleted, not stored.
+      if (req.method === 'POST' && url.pathname === '/api/peer-advice/review') {
+        const session = await getWebSession(sql, req);
+        if (!session) {
+          sendJson(res, 401, { error: 'not logged in' });
+          return;
+        }
+        const user = await getUserById(sql, session.userId);
+        if (!isRoseAdmin(user)) {
+          sendJson(res, 403, { error: 'not allowed' });
+          return;
+        }
+        const parsed = await readJsonBody(req);
+        if (parsed.error) {
+          sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
+          return;
+        }
+        const body = parsed.body ?? {};
+        try {
+          const out = await reviewPeerAdvice(sql, { id: body.id, action: body.action });
+          sendJson(res, 200, { ok: true, action: out.action });
+        } catch (e) {
+          const msg = String(e?.message ?? e);
+          if (msg === 'invalid action' || msg === 'missing id') sendJson(res, 400, { error: msg });
+          else throw e;
+        }
         return;
       }
 

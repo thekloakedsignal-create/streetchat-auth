@@ -126,13 +126,18 @@ function isHttpsRequest(req) {
 }
 
 function sessionCookieHeader(token, req, maxAgeSeconds) {
-  let value = `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAgeSeconds}`;
+  // Cross-site from the landing page (different origin than the API), so the
+  // cookie needs SameSite=None on HTTPS; plain HTTP keeps Lax (None without
+  // Secure is rejected by browsers, and local dev is plain HTTP).
+  const sameSite = isHttpsRequest(req) ? 'None' : 'Lax';
+  let value = `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=${sameSite}; Max-Age=${maxAgeSeconds}`;
   if (isHttpsRequest(req)) value += '; Secure';
   return value;
 }
 
 function clearSessionCookieHeader(req) {
-  let value = `${SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`;
+  const sameSite = isHttpsRequest(req) ? 'None' : 'Lax';
+  let value = `${SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=${sameSite}; Max-Age=0`;
   if (isHttpsRequest(req)) value += '; Secure';
   return value;
 }
@@ -186,6 +191,26 @@ function journalAfterChat({ userId, transcript, names, summarizeFn = summarizeTo
 export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summarizeFn = summarizeToJournal }) {
   const server = http.createServer(async (req, res) => {
     try {
+      // CORS: the landing page runs on a different origin than this API, so
+      // echo the request Origin (with credentials) on every response, and
+      // answer preflights. Without this the browser blocks the page's calls.
+      const origin = req.headers.origin;
+      const corsHeaders = origin
+        ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Vary': 'Origin' }
+        : {};
+      const rawWriteHead = res.writeHead.bind(res);
+      res.writeHead = (status, headers = {}) => rawWriteHead(status, { ...corsHeaders, ...headers });
+      if (req.method === 'OPTIONS') {
+        rawWriteHead(204, {
+          ...corsHeaders,
+          'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type',
+          'Access-Control-Max-Age': '86400',
+        });
+        res.end();
+        return;
+      }
+
       const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
 
       if (req.method === 'GET' && url.pathname === '/health') {

@@ -554,6 +554,22 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
         }
       }
 
+      // --- Static UI: the landing page lives in this repo (public/index.html)
+      // and is served from the same origin as the API, so the page's calls
+      // are same-origin (first-party cookie, no CORS needed). Render is the
+      // site; there is no separate Muse-space deployment of the UI.
+      if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+        const file = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'public', 'index.html');
+        try {
+          const html = await fs.promises.readFile(file, 'utf8');
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(html) });
+          res.end(html);
+          return;
+        } catch {
+          // Missing UI file: fall through to the 404 below.
+        }
+      }
+
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'not found' }));
     } catch (err) {

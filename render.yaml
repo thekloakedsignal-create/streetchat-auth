@@ -32,6 +32,10 @@ services:
         sync: false
       - key: TAVILY_API_KEY
         sync: false
+      - key: NEON_AI_GATEWAY_BASE_URL
+        sync: false
+      - key: NEON_AI_GATEWAY_TOKEN
+        sync: false
       # Needed later — add when the key exists (see DEPLOY.md):
       - key: GROQ_API_KEY
         sync: false

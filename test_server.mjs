@@ -263,6 +263,16 @@ try {
   const unknownApi = await req('GET', '/api/menu/does-not-exist');
   check('unknown /api/* path -> 404',
     unknownApi.status === 404, `status=${unknownApi.status}`);
+
+  // --- Static UI: the site itself is served from this repo (public/index.html) ---
+  const rootPage = await req('GET', '/');
+  check('GET / serves the UI (200 HTML, same origin as the API)',
+    rootPage.status === 200 && String(rootPage.contentType ?? '').startsWith('text/html')
+    && rootPage.text.includes('StreetChat'),
+    `status=${rootPage.status} content-type=${rootPage.contentType} body=${rootPage.text.slice(0, 120)}`);
+  check('served UI calls the API relatively (same origin, no hard-coded host)',
+    !rootPage.text.includes("API_BASE='https://"),
+    'API_BASE still points at an absolute host');
 } finally {
   if (userId) {
     await revokeAllForUser(sql, userId);

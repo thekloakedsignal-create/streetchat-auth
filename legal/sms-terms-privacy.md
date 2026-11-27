@@ -2,7 +2,7 @@
 
 ## SMS TERMS & PRIVACY POLICY
 
-SMS Communications Provided by DataBee API
+SMS Communications Provided by TextBee API
 Operated by TRiADiC Intelligence Labs
 Effective Date: November 27, 2026
 Last Updated: November 27, 2026
@@ -25,13 +25,13 @@ SMS is an optional feature. Users are not required to enroll in text messaging t
 
 ## 2. SMS Service Provider
 
-StreetChat uses the DataBee API to facilitate SMS communications.
+StreetChat uses the TextBee API to facilitate SMS communications.
 
-When a user opts into SMS functionality, their mobile telephone number and the information necessary to deliver requested messages may be processed through DataBee and applicable telecommunications providers.
+When a user opts into SMS functionality, their mobile telephone number and the information necessary to deliver requested messages may be processed through TextBee and applicable telecommunications providers.
 
-DataBee acts as a technology provider facilitating message delivery.
+TextBee acts as a technology provider facilitating message delivery.
 
-TRiADiC Intelligence Labs does not authorize DataBee or telecommunications providers to use StreetChat client information for independent advertising, marketing, research, or AI model training.
+TRiADiC Intelligence Labs does not authorize TextBee or telecommunications providers to use StreetChat client information for independent advertising, marketing, research, or AI model training.
 
 Third-party providers may process technical information necessary to route, deliver, secure, and maintain messaging services under their applicable terms and privacy practices.
 
@@ -62,7 +62,7 @@ SMS information is not used for advertising or behavioral profiling.
 
 No mobile information, SMS opt-in data, or consent records will be shared with third parties or affiliates for their own marketing or promotional purposes.
 
-Limited processing by DataBee and telecommunications providers is permitted solely as reasonably necessary to deliver and maintain the messaging service, subject to applicable legal requirements.
+Limited processing by TextBee and telecommunications providers is permitted solely as reasonably necessary to deliver and maintain the messaging service, subject to applicable legal requirements.
 
 ## 5. Consent to Receive Messages
 
@@ -134,7 +134,7 @@ SMS enrollment records may be retained for a limited period when necessary to do
 
 ## 11. Third-Party Telecommunications Providers
 
-SMS messages may pass through DataBee, wireless carriers, and other telecommunications infrastructure providers.
+SMS messages may pass through TextBee, wireless carriers, and other telecommunications infrastructure providers.
 
 These providers may process information necessary to transmit, route, deliver, and maintain messages.
 
@@ -168,7 +168,7 @@ By voluntarily enrolling in StreetChat SMS communications, you acknowledge that:
 * You can reply HELP for assistance.
 * SMS enrollment is optional and is not required to use StreetChat.
 * Your mobile number and SMS consent information will not be sold or shared with third parties for their own marketing purposes.
-* DataBee and telecommunications providers may process information as necessary to deliver messages.
+* TextBee and telecommunications providers may process information as necessary to deliver messages.
 
 Your SMS consent is separate from your acceptance of the StreetChat Terms of Service and Privacy Policy.
 

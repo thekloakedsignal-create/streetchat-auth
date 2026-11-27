@@ -123,7 +123,7 @@ TRiADiC Intelligence Labs does not guarantee uninterrupted access, permanent sto
 
 StreetChat relies on external technology and infrastructure providers to operate certain features.
 
-These may include Neon, OpenRouter, DataBee, and other providers used for database infrastructure, artificial intelligence processing, file storage, SMS communications, or optional creative generation features.
+These may include Neon, OpenRouter, TextBee, and other providers used for database infrastructure, artificial intelligence processing, file storage, SMS communications, or optional creative generation features.
 
 Your use of features involving third-party services may result in information being transmitted to those providers as necessary to fulfill your request.
 

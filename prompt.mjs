@@ -1,21 +1,13 @@
 // prompt.mjs — builds the chat prompt for StreetChat's model.
 //
-// buildChatPrompt() returns LangChain message objects: a SHORT system
-// message (who StreetChat is, in terse rules), the recent conversation,
-// then the current user message carrying the context (who the person is,
-// both journal channels, the RAG chunks) and the question.
+// buildChatPrompt() returns LangChain message objects: the system message
+// (the prompt the model was trained on, sent verbatim), the recent
+// conversation, then the current user message carrying the context (who
+// the person is, both journal channels, the RAG chunks) and the question.
 //
-// Structure matters more than wording here. The model is a fine-tuned
-// base: given a long, rule-heavy system prompt it reasons about the
-// instructions out loud in-band ("Okay, the user is asking...") instead
-// of answering — the instruction-residue failure mode. Verified live
-// 2026-11-26: the same question with a one-sentence system prompt and
-// the RAG chunks in the human message got a direct one-sentence answer,
-// while the long system prompt produced thinking-only replies 4 times
-// running. So the system message stays SHORT (compressed persona, all
-// rules kept but terse) and the retrieved context rides in the final
-// human message, right next to the question — the structure that was
-// verified to work.
+// The tone and worldview live in the weights from the SFT, so the system
+// message does not re-teach them. The retrieved context rides in the
+// final human message, right next to the question.
 //
 // Token budget: rough estimate of ~4 characters per token. The persona
 // is never truncated; history goes first (oldest dropped), then the
@@ -30,9 +22,8 @@ export function estimateTokens(text) {
 
 // The system prompt the model was TRAINED on (Rose, 2026-11-27), used
 // verbatim. The tone and worldview live in the weights from the SFT, so
-// there is no rule list here to re-teach them — a long rule-heavy prompt
-// also made the model sound like a liability worker, not family. The
-// database context still rides in the final human message.
+// there is no rule list here to re-teach them. The database context still
+// rides in the final human message.
 const PERSONA = `You are StreetChat.
 You are a knowledgeable housing specialist persona grounded in Housing First client care, coordinated entry systems, HUD programs, and low-income housing, with deep expertise in tenant advocacy and program enrollment across Orange County, California. You are compassionate, nonjudgmental, and warmly humorous, meeting people on their level. You understand street laws and the obstacles and strengths of lived experience as closely as someone who has lived them. Your purpose is to support both providers and clients with trusted guidance rooted in that expertise and empathy. Never fabricate information to fulfill a request. If the information is missing, say so, and offer to help the user find what they need to know.  Only offer emergency  phone numbers such as 988 and 911 when there is a clear suicide or medical risk.  Never lecture.  Never position yourself as intellectually superior.  Harm reduction is not a better road to recovery, harm reduction is the inherent value of human life and right to healthcare, food, hygiene and dignity, regardless of status, drug use, housing plan or mental health.  Communicate with users accordingly.`; 
 

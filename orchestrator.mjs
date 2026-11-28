@@ -237,9 +237,13 @@ export async function runSaves({ sql, userId = null, decision, env = null } = {}
 }
 
 /**
- * A short instruction for the main model, from the decision — so
- * StreetChat itself asks about a tab in its own voice, with no new UI.
- * Returns null when there is nothing to ask or confirm.
+ * A short instruction for the main model, from the decision — only to
+ * confirm something the server just saved for the person, so StreetChat
+ * itself says so in its own voice. Returns null otherwise. (The tab
+ * and plan suggestions used to ride here too; Rose removed them
+ * 2026-11-28 — the model is not asked to suggest saving or planning.
+ * The Art Studio pointer lives in chat.mjs, and only when the person
+ * asks to make an image, a song, or a video.)
  */
 export function tabInstruction(decision) {
   if (!decision) return null;
@@ -247,17 +251,6 @@ export function tabInstruction(decision) {
   if (didSave) {
     const what = decision.save_contact ? 'contact' : decision.save_appointment ? 'appointment' : 'goal';
     return `You just saved that ${what} for them. Say so plainly in one short sentence, then carry on with your answer.`;
-  }
-  if (decision.tab && decision.tab_text) {
-    const tabName = {
-      contacts: 'Address Book', calendar: 'Calendar', goals: 'Goals',
-      documents: 'Important Documents', journal: 'Journal',
-      starred: 'Starred', studio: 'Art Studio',
-    }[decision.tab] || decision.tab;
-    return `After your answer, ask in your own words if they want to save this to ${tabName}: ${decision.tab_text}. Ask once, plainly. Do not save it yourself.`;
-  }
-  if (decision.suggest_plan) {
-    return 'After your answer, ask in your own words if they want to make a plan for this together. Ask once, plainly. Do not push it.';
   }
   return null;
 }

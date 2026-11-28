@@ -15,13 +15,16 @@
 // cost. The tone and worldview live in the weights from the SFT, so the
 // system message does not re-teach them.
 //
-// The ONE exception is the orchestrator note — and only because Rose
-// asked for those prompts herself: the Address Book / tab suggestion,
-// the plan suggestion, and the Art Studio pointer are her features
-// (orchestrator, 2026-11-27 and 2026-11-28), not Muse's additions.
-// The note rides at the end of the final user message, after the
-// retrieved information, as its own short instruction. Everything Muse
-// added on its own stays out.
+// The ONE exception is the orchestrator note — and only the two things
+// Rose kept: (1) confirming something the server just saved for the
+// person, and (2) the Art Studio pointer, which fires ONLY when the
+// person asks to make an image, a song, or a video (Rose, 2026-11-28:
+// "I don't want those prompts in there! Only IF A USER makes an image
+// or a song."). The Address Book / tab suggestion and the plan
+// suggestion are OUT — she removed them the same day. The note rides at
+// the end of the final user message, after the retrieved information,
+// as its own short instruction. Everything Muse added on its own
+// stays out.
 //
 // Token budget: rough estimate of ~4 characters per token. The persona
 // is never truncated; history goes first (oldest dropped), then the
@@ -93,8 +96,8 @@ function renderRag(chunks) {
  * question:" — followed by retrieved information only: the database
  * chunks, live web results when the live leg ran, and the journal.
  * After that, and only when present, the orchestrator note — Rose's own
- * prompts (tab suggestion, plan suggestion, Art Studio pointer). Nothing
- * else is added.
+ * prompts (save confirmation, Art Studio pointer when the person asks to
+ * make something). Nothing else is added.
  *
  * @param {object} opts
  * @param {Array} [opts.journalUser] - personal journal entries [{ entryText, entryType, createdAt }]
@@ -109,8 +112,9 @@ function renderRag(chunks) {
  *   talks, with journals + history.
  * @param {number} [opts.maxContextTokens=6000] - token budget for system + user message + history
  * @param {string} [opts.orchestratorNote] - Rose's own prompts for this turn
- *   (tab suggestion, plan suggestion, Art Studio pointer). Appended after
- *   the retrieved information. Null when there is nothing to ask.
+ *   (save confirmation, Art Studio pointer when the person asks to make
+ *   something). Appended after the retrieved information. Null when there
+ *   is nothing to say.
  * @returns {import('@langchain/core/messages').BaseMessage[]} LangChain messages
  */
 export function buildChatPrompt({
@@ -127,9 +131,10 @@ export function buildChatPrompt({
   // fallback model passes FALLBACK_PERSONA here (Rose's exemplar text,
   // verbatim) because it was never trained on PERSONA.
   systemPrompt = PERSONA,
-  // Rose's own prompts for this turn (see the header comment): the
-  // orchestrator's tab / plan / Art Studio note. Rides at the end of
-  // the final user message, after the retrieved information.
+  // Rose's own prompts for this turn (see the header comment): a save
+  // confirmation, or the Art Studio pointer when the person asks to make
+  // something. Rides at the end of the final user message, after the
+  // retrieved information.
   orchestratorNote = null,
 } = {}) {
   const question = message !== null && message !== undefined ? String(message) : '';

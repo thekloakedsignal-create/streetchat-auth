@@ -451,8 +451,9 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
       console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_saves_failed', error: String(e?.message ?? e).slice(0, 200) }));
     }
   }
-  // Rose's own prompts for this turn (tab / plan / Art Studio) — see
-  // prompt.mjs. Her additions only; nothing Muse added rides here.
+  // Rose's own prompts for this turn (see prompt.mjs): a save
+  // confirmation, or the Art Studio pointer — and only when the person
+  // asks to make an image, a song, or a video. Nothing else rides here.
   const notes = [];
   const tabNote = decision ? tabInstruction(decision) : null;
   if (tabNote) notes.push(tabNote);

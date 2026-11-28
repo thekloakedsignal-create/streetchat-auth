@@ -150,6 +150,7 @@
       .form-stack label{font-size:.88rem; font-weight:650}
       .form-stack input,.form-stack textarea,.form-stack select{width:100%; padding:12px; border:1px solid var(--line); border-radius:0; background:var(--bg); color:var(--ink); font:inherit; font-size:1rem; min-height:48px}
       .form-stack textarea{min-height:96px; resize:vertical}
+      #studio-image textarea, #studio-music textarea, #studio-video textarea{min-height:160px}
       .btn{background:var(--magenta); color:#fff; border:0; border-radius:0; padding:12px 16px; font-weight:700; cursor:pointer; min-height:48px; font-size:.98rem}
       .btn.secondary{background:var(--ink); color:var(--bg)}
       .btn.ghost{background:transparent; color:var(--ink); border:1px solid var(--line)}
@@ -790,7 +791,7 @@
 
         <!-- STUDIO -->
         <section class="view" id="view-studio" hidden>
-          <div class="view-head"><div><h2>Creative Studio</h2><p class="muted">Make something of your own — a poster, a song idea, a short clip. Your ideas queue here so nothing is lost. Music and video are cheap and capped so credits last.</p></div></div>
+          <div class="view-head"><div><h2>Creative Studio</h2></div></div>
           <div class="tabs" role="tablist" aria-label="Creative Studio tools">
             <button type="button" class="active" data-studio="image">Image</button>
             <button type="button" data-studio="music">Music</button>
@@ -798,36 +799,34 @@
           </div>
 
           <div id="studio-image">
-            <div class="card"><h3>Make an image</h3><p class="muted">Describe what you want and add it to the queue — your ideas stay saved below so nothing is lost.</p>
+            <div class="card">
               <form class="form-stack" id="imageForm">
-                <div><label for="imagePrompt">What should it show?</label><textarea id="imagePrompt" placeholder="e.g. A purple rose on a skateboard at sunset in Santa Ana, street art poster style">A purple rose on a skateboard at sunset in Santa Ana, bold street art poster</textarea></div>
-                <div class="row"><div><label for="imageStyle">Style</label><select id="imageStyle"><option>Street art poster</option><option>Sticker design</option><option>Photo</option><option>Flyer for a resource fair</option></select></div><div class="auto" style="align-self:end"><button class="btn" type="submit">Make image</button></div></div>
+                <div><label for="imagePrompt">Describe an image you'd like to generate</label><textarea id="imagePrompt"></textarea></div>
+                <div><button class="btn" type="submit">Make image</button></div>
               </form>
-              <p class="price-note" id="imageNote"></p>
+              <p class="form-note" id="imageNote"></p>
               <ul class="queue-list" id="imageQueue"></ul>
             </div>
           </div>
 
           <div id="studio-music" hidden>
-            <div class="card"><h3>Make a song</h3><p class="muted">Music generation via Google Lyria (Gemini API) — about <strong>8¢ per song</strong>. Suno &amp; Udio have no public API, so this is the working route.</p>
+            <div class="card">
               <form class="form-stack" id="musicForm">
-                <div><label for="musicPrompt">Song idea</label><textarea id="musicPrompt" placeholder="e.g. A hopeful lo-fi song about finding a safe place to sleep in Orange County"></textarea></div>
-                <div class="row"><div><label for="musicMood">Mood</label><select id="musicMood"><option>Hopeful</option><option>Calm</option><option>Upbeat</option><option>Raw / spoken word</option></select></div><div><label for="musicLength">Length</label><select id="musicLength"><option>30 seconds</option><option>Full song</option></select></div></div>
-                <button class="btn" type="submit">Add song to studio queue</button>
+                <div><label for="musicPrompt">Describe a song you'd like to create</label><textarea id="musicPrompt"></textarea></div>
+                <div><button class="btn" type="submit">Add song to studio queue</button></div>
               </form>
-              <p class="price-note" id="musicNote">Needs a Gemini API key to render audio. Your prompts are queued below so nothing is lost — add the key and StreetChat can generate them at ~8¢ each.</p>
+              <p class="form-note" id="musicNote"></p>
               <ul class="queue-list" id="musicQueue"></ul>
             </div>
           </div>
 
           <div id="studio-video" hidden>
-            <div class="card"><h3>Make a short video</h3><p class="muted">Video via fal.ai — cheapest working route is about <strong>8¢ for a 5-second clip</strong>. Nothing free is reliable for video, so this has a daily cap.</p>
+            <div class="card">
               <form class="form-stack" id="videoForm">
-                <div><label for="videoPrompt">Video idea</label><textarea id="videoPrompt" placeholder="e.g. Sunrise over an OC bus stop, a skateboard rolling past, hopeful and quiet"></textarea></div>
-                <div class="row"><div><label for="videoDur">Duration</label><select id="videoDur"><option>5 seconds</option><option>10 seconds</option></select></div><div><label for="videoRatio">Shape</label><select id="videoRatio"><option>Vertical (phone)</option><option>Square</option><option>Wide</option></select></div></div>
-                <button class="btn" type="submit">Make video</button>
+                <div><label for="videoPrompt">Describe a video you'd like to make</label><textarea id="videoPrompt"></textarea></div>
+                <div><button class="btn" type="submit">Make video</button></div>
               </form>
-              <p class="price-note" id="videoNote">Made with HeyGen video-1 on OpenRouter — about 2¢ per second. Your videos stay saved below.</p>
+              <p class="form-note" id="videoNote"></p>
               <ul class="queue-list" id="videoQueue"></ul>
             </div>
           </div>
@@ -1714,12 +1713,12 @@
             ['image','music','video'].forEach(function(k){ document.getElementById('studio-'+k).hidden = (k!==btn.getAttribute('data-studio')); });
           });
         });
-        document.getElementById('imageForm').addEventListener('submit', function(e){ e.preventDefault(); var p=document.getElementById('imagePrompt').value.trim(); if(!p)return; var style=document.getElementById('imageStyle').value; var note=document.getElementById('imageNote'); note.textContent=(currentLang==='es'?'Haciendo tu imagen…':'Making your image…'); apiPost('/api/media/image',{prompt:p, style:style}).then(function(r){ if(r.reached && r.ok && r.data && r.data.imageBase64){ var ul=document.getElementById('imageQueue'); var li=document.createElement('li'); var img=document.createElement('img'); img.src='data:'+(r.data.contentType||'image/png')+';base64,'+r.data.imageBase64; img.alt=p; img.style.width='100%'; img.style.display='block'; li.appendChild(img); var s=document.createElement('div'); s.textContent=p; li.appendChild(s); ul.prepend(li); note.textContent=''; } else if(r.reached && r.ok && r.data && r.data.url){ var ul2=document.getElementById('imageQueue'); var li2=document.createElement('li'); var img2=document.createElement('img'); img2.src=r.data.url; img2.alt=p; img2.style.width='100%'; img2.style.display='block'; li2.appendChild(img2); var s2=document.createElement('div'); s2.textContent=p; li2.appendChild(s2); ul2.prepend(li2); note.textContent=''; } else { note.textContent=(currentLang==='es'?'No se pudo hacer la imagen ahora mismo. Inténtalo de nuevo.':'Could not make the image right now. Try again.'); } }); this.reset(); });
+        document.getElementById('imageForm').addEventListener('submit', function(e){ e.preventDefault(); var p=document.getElementById('imagePrompt').value.trim(); if(!p)return; var note=document.getElementById('imageNote'); note.textContent=(currentLang==='es'?'Haciendo tu imagen…':'Making your image…'); apiPost('/api/media/image',{prompt:p}).then(function(r){ if(r.reached && r.ok && r.data && r.data.imageBase64){ var ul=document.getElementById('imageQueue'); var li=document.createElement('li'); var img=document.createElement('img'); img.src='data:'+(r.data.contentType||'image/png')+';base64,'+r.data.imageBase64; img.alt=p; img.style.width='100%'; img.style.display='block'; li.appendChild(img); var s=document.createElement('div'); s.textContent=p; li.appendChild(s); ul.prepend(li); note.textContent=''; li.scrollIntoView({block:'nearest'}); } else if(r.reached && r.ok && r.data && r.data.url){ var ul2=document.getElementById('imageQueue'); var li2=document.createElement('li'); var img2=document.createElement('img'); img2.src=r.data.url; img2.alt=p; img2.style.width='100%'; img2.style.display='block'; li2.appendChild(img2); var s2=document.createElement('div'); s2.textContent=p; li2.appendChild(s2); ul2.prepend(li2); note.textContent=''; li2.scrollIntoView({block:'nearest'}); } else { note.textContent=(currentLang==='es'?'No se pudo hacer la imagen ahora mismo. Inténtalo de nuevo.':'Could not make the image right now. Try again.'); } }); this.reset(); });
         function queueItem(listId, text, meta){
           var ul=document.getElementById(listId); var li=document.createElement('li'); li.innerHTML=''; var b=document.createElement('b'); b.textContent=text; li.appendChild(b); var s=document.createElement('div'); s.style.color='var(--muted)'; s.textContent=meta; li.appendChild(s); ul.prepend(li);
         }
-        document.getElementById('musicForm').addEventListener('submit', function(e){ e.preventDefault(); var p=document.getElementById('musicPrompt').value.trim(); if(!p)return; queueItem('musicQueue', p, document.getElementById('musicMood').value+' · '+document.getElementById('musicLength').value+' · Queued — needs Gemini key to render (~8¢)'); document.getElementById('musicNote').textContent='Queued. Add a Gemini API key and this will render via Lyria at about 8¢ per song.'; this.reset(); });
-        document.getElementById('videoForm').addEventListener('submit', function(e){ e.preventDefault(); var p=document.getElementById('videoPrompt').value.trim(); if(!p)return; var dur=document.getElementById('videoDur').value; var note=document.getElementById('videoNote'); note.textContent=(currentLang==='es'?'Haciendo tu video…':'Making your video…'); apiPost('/api/media/video',{prompt:p, duration:dur}).then(function(r){ if(!(r.reached && r.ok && r.data && r.data.jobId)){ note.textContent=(currentLang==='es'?'No se pudo hacer el video ahora mismo. Inténtalo de nuevo.':'Could not make the video right now. Try again.'); return; } var jobId=r.data.jobId; var tries=0; var timer=setInterval(function(){ tries++; apiGet('/api/media/video/'+encodeURIComponent(jobId)).then(function(j){ if(!(j.reached && j.ok && j.data)){ clearInterval(timer); note.textContent=(currentLang==='es'?'No se pudo hacer el video ahora mismo. Inténtalo de nuevo.':'Could not make the video right now. Try again.'); return; } var st=j.data.status; if(st==='done' && j.data.result_url){ clearInterval(timer); var ul=document.getElementById('videoQueue'); var li=document.createElement('li'); var v=document.createElement('video'); v.src=j.data.result_url; v.controls=true; v.style.width='100%'; v.style.display='block'; li.appendChild(v); var s=document.createElement('div'); s.textContent=p; li.appendChild(s); ul.prepend(li); note.textContent=''; } else if(st==='failed'){ clearInterval(timer); note.textContent=(currentLang==='es'?'No se pudo hacer el video ahora mismo. Inténtalo de nuevo.':'Could not make the video right now. Try again.'); } else if(tries>=40){ clearInterval(timer); note.textContent=(currentLang==='es'?'Sigue en proceso — vuelve en un momento.':'Still working on it — check back in a bit.'); } }); }, 5000); }); this.reset(); });
+        document.getElementById('musicForm').addEventListener('submit', function(e){ e.preventDefault(); var p=document.getElementById('musicPrompt').value.trim(); if(!p)return; queueItem('musicQueue', p, 'Queued'); document.getElementById('musicNote').textContent='Saved to your queue.'; this.reset(); });
+        document.getElementById('videoForm').addEventListener('submit', function(e){ e.preventDefault(); var p=document.getElementById('videoPrompt').value.trim(); if(!p)return; var note=document.getElementById('videoNote'); note.textContent=(currentLang==='es'?'Haciendo tu video…':'Making your video…'); apiPost('/api/media/video',{prompt:p}).then(function(r){ if(!(r.reached && r.ok && r.data && r.data.jobId)){ note.textContent=(currentLang==='es'?'No se pudo hacer el video ahora mismo. Inténtalo de nuevo.':'Could not make the video right now. Try again.'); return; } var jobId=r.data.jobId; var tries=0; var timer=setInterval(function(){ tries++; apiGet('/api/media/video/'+encodeURIComponent(jobId)).then(function(j){ if(!(j.reached && j.ok && j.data)){ clearInterval(timer); note.textContent=(currentLang==='es'?'No se pudo hacer el video ahora mismo. Inténtalo de nuevo.':'Could not make the video right now. Try again.'); return; } var st=j.data.status; if(st==='done' && j.data.result_url){ clearInterval(timer); var ul=document.getElementById('videoQueue'); var li=document.createElement('li'); var v=document.createElement('video'); v.src=j.data.result_url; v.controls=true; v.style.width='100%'; v.style.display='block'; li.appendChild(v); var s=document.createElement('div'); s.textContent=p; li.appendChild(s); ul.prepend(li); note.textContent=''; li.scrollIntoView({block:'nearest'}); } else if(st==='failed'){ clearInterval(timer); note.textContent=(currentLang==='es'?'No se pudo hacer el video ahora mismo. Inténtalo de nuevo.':'Could not make the video right now. Try again.'); } else if(tries>=40){ clearInterval(timer); note.textContent=(currentLang==='es'?'Sigue en proceso — vuelve en un momento.':'Still working on it — check back in a bit.'); } }); }, 5000); }); this.reset(); });
         document.getElementById('speakBtn').addEventListener('click', function(){ speakText(SAMPLE[currentLang]); });
         document.getElementById('stopSpeakBtn').addEventListener('click', function(){ stopSpeech(); });
 

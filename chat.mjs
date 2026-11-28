@@ -42,7 +42,7 @@
 import { loadEnv } from './env.mjs';
 import { retrieveRagWithLive, tavilySearch } from './live.mjs';
 import { needsRetrieval } from './gate.mjs';
-import { decide, runSaves } from './orchestrator.mjs';
+import { decide, runSaves, tabInstruction } from './orchestrator.mjs';
 import { buildChatPrompt, FALLBACK_PERSONA } from './prompt.mjs';
 import { getJournalContext } from './journals.mjs';
 import { getFeatherlessModel, getFallbackModel, fallbackAvailable, invokeWithRetries } from './model.mjs';
@@ -221,7 +221,7 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
   return { gate, rag, journals, decision };
 }
 
-function promptFor({ journals, rag, history, message, gate, attachments = [], systemPrompt = undefined }) {
+function promptFor({ journals, rag, history, message, gate, attachments = [], systemPrompt = undefined, orchestratorNote = null }) {
   return buildChatPrompt({
     journalUser: journals.personal,
     journalGeneral: journals.general,
@@ -231,6 +231,7 @@ function promptFor({ journals, rag, history, message, gate, attachments = [], sy
     live: rag ? rag.live : null,
     retrievalSkipped: !gate.retrieve,
     attachments,
+    orchestratorNote,
     ...(systemPrompt ? { systemPrompt } : {}),
   });
 }
@@ -450,7 +451,17 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
       console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_saves_failed', error: String(e?.message ?? e).slice(0, 200) }));
     }
   }
-  const messages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts });
+  // Rose's own prompts for this turn (tab / plan / Art Studio) — see
+  // prompt.mjs. Her additions only; nothing Muse added rides here.
+  const notes = [];
+  const tabNote = decision ? tabInstruction(decision) : null;
+  if (tabNote) notes.push(tabNote);
+  if (decision?.creative_type) {
+    notes.push(`The person wants to make a ${decision.creative_type}${decision.creative_prompt ? `: ${decision.creative_prompt}` : ''}. Tell them they can make it in Art Studio from the menu.`);
+  }
+  const orchestratorNote = notes.length ? notes.join(' ') : null;
+
+  const messages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts, orchestratorNote });
 
   // Featherless first, always. Only after three failed Featherless
   // responses does the live OpenRouter fallback model answer — a real
@@ -466,7 +477,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
   } catch (err) {
     if (!fallbackAvailable(envObj)) throw err;
     const fallbackModel = getFallbackModel(envObj);
-    activeMessages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts, systemPrompt: FALLBACK_PERSONA });
+    activeMessages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts, systemPrompt: FALLBACK_PERSONA, orchestratorNote });
     res = await invokeWithRetries(fallbackModel, activeMessages, { maxAttempts: 2 });
     usedFallback = true;
   }
@@ -546,9 +557,9 @@ export async function* chatStream({ userId = null, message, history = [], topK =
   const envObj = getEnv(env);
   const model = getFeatherlessModel(envObj);
 
-  const { gate, rag, journals } = await gatherContext({ message, topK, category, userId, envObj, history });
+  const { gate, rag, journals, decision } = await gatherContext({ message, topK, category, userId, envObj, history });
 
-  const messages = promptFor({ journals, rag, history, message, gate });
+  const messages = promptFor({ journals, rag, history, message, gate, orchestratorNote: decision ? tabInstruction(decision) : null });
 
   const stream = await model.stream(messages);
   for await (const chunk of stream) {

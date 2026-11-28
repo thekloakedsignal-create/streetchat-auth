@@ -9,11 +9,19 @@
 // WORD, first. After it, one line — "This information may help you
 // answer the question:" — followed by retrieved information only: the
 // database chunks and the journal from the RAG search, plus live web
-// results when the live leg ran. Nothing else is added to the API call.
-// No instructions, no framing, no "context" wrapper, no notes about the
-// person, no orchestrator instructions, no "no relevant information"
-// line, no labels about cost. The tone and worldview live in the weights
-// from the SFT, so the system message does not re-teach them.
+// results when the live leg ran. Nothing else is added to the API call
+// by Muse — no instructions, no framing, no "context" wrapper, no notes
+// about the person, no "no relevant information" line, no labels about
+// cost. The tone and worldview live in the weights from the SFT, so the
+// system message does not re-teach them.
+//
+// The ONE exception is the orchestrator note — and only because Rose
+// asked for those prompts herself: the Address Book / tab suggestion,
+// the plan suggestion, and the Art Studio pointer are her features
+// (orchestrator, 2026-11-27 and 2026-11-28), not Muse's additions.
+// The note rides at the end of the final user message, after the
+// retrieved information, as its own short instruction. Everything Muse
+// added on its own stays out.
 //
 // Token budget: rough estimate of ~4 characters per token. The persona
 // is never truncated; history goes first (oldest dropped), then the
@@ -84,7 +92,9 @@ function renderRag(chunks) {
  * After them, one line — "This information may help you answer the
  * question:" — followed by retrieved information only: the database
  * chunks, live web results when the live leg ran, and the journal.
- * Nothing else is added.
+ * After that, and only when present, the orchestrator note — Rose's own
+ * prompts (tab suggestion, plan suggestion, Art Studio pointer). Nothing
+ * else is added.
  *
  * @param {object} opts
  * @param {Array} [opts.journalUser] - personal journal entries [{ entryText, entryType, createdAt }]
@@ -98,6 +108,9 @@ function renderRag(chunks) {
  *   message is plain conversation: no database render. The model just
  *   talks, with journals + history.
  * @param {number} [opts.maxContextTokens=6000] - token budget for system + user message + history
+ * @param {string} [opts.orchestratorNote] - Rose's own prompts for this turn
+ *   (tab suggestion, plan suggestion, Art Studio pointer). Appended after
+ *   the retrieved information. Null when there is nothing to ask.
  * @returns {import('@langchain/core/messages').BaseMessage[]} LangChain messages
  */
 export function buildChatPrompt({
@@ -114,6 +127,10 @@ export function buildChatPrompt({
   // fallback model passes FALLBACK_PERSONA here (Rose's exemplar text,
   // verbatim) because it was never trained on PERSONA.
   systemPrompt = PERSONA,
+  // Rose's own prompts for this turn (see the header comment): the
+  // orchestrator's tab / plan / Art Studio note. Rides at the end of
+  // the final user message, after the retrieved information.
+  orchestratorNote = null,
 } = {}) {
   const question = message !== null && message !== undefined ? String(message) : '';
 
@@ -137,8 +154,14 @@ export function buildChatPrompt({
     if (liveText) parts.push(liveText);
     if (journalText) parts.push(journalText);
     if (fileText) parts.push(fileText);
-    if (!parts.length) return question;
-    return `${question}\n\nThis information may help you answer the question:\n\n${parts.join('\n\n')}`;
+    let out = question;
+    if (parts.length) out += `\n\nThis information may help you answer the question:\n\n${parts.join('\n\n')}`;
+    // Rose's own prompts for this turn (tab / plan / Art Studio).
+    // They ride after the retrieved information, as their own short
+    // instruction — never before the user's words, never in the system
+    // prompt, and never mixed into the helper info.
+    if (orchestratorNote) out += `\n\n${orchestratorNote}`;
+    return out;
   }
 
   // Budget: system + user message + history. History is truncated

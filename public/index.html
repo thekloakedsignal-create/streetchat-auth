@@ -127,6 +127,11 @@
       .chat-log{display:flex; flex-direction:column; gap:10px; margin-top:8px}
       .msg{max-width:88%; padding:10px 13px; border-radius:0; line-height:1.5; font-size:.98rem; white-space:pre-wrap; overflow-wrap:anywhere}
       .msg.bot{background:transparent; align-self:flex-start; border:0; padding:10px 0}
+      .typing-dots{display:inline-flex; gap:6px; align-items:center; padding:10px 0}
+      .typing-dots i{width:7px; height:7px; background:var(--muted); animation:dotfade 1.2s infinite}
+      .typing-dots i:nth-child(2){animation-delay:.2s}
+      .typing-dots i:nth-child(3){animation-delay:.4s}
+      @keyframes dotfade{0%,100%{opacity:.25} 50%{opacity:1}}
       .msg.user{background:var(--bubble-user); color:var(--bubble-user-ink); align-self:flex-end; border-bottom-right-radius:0}
       .in-ask{display:flex; gap:8px; margin-top:16px; border:1.5px solid var(--line); border-radius:0; padding:8px; background:var(--surface); position:sticky; bottom:calc(8px + env(safe-area-inset-bottom)); box-shadow:0 -4px 18px rgba(0,0,0,.10); z-index:2}
       .in-ask textarea{flex:1; border:0; background:transparent; color:var(--ink); font:inherit; font-size:1rem; resize:none; min-height:120px; max-height:240px; outline:none; padding:8px 6px}
@@ -1003,19 +1008,17 @@
         /* ===== Live server (https://streetchat.onrender.com) =====
            Every account and chat call goes to the live server first. The
            free-tier server sleeps when idle and can take up to a minute to
-           wake, so requests wait up to 2 minutes and the UI shows a plain
-           "waking up the server..." state while waiting. A cold first
-           question can need the full wait (a minute to wake, then the
-           orchestrator, the model, and the fallback if the main model
-           is at capacity), so the timeout is 2 minutes, not 70 seconds. Login and
-           create-account never fake success: if the server cannot be
-           reached or answers with an error, the person stays on the
-           form with a plain-language message saying so. Only the
-           public chat box falls back to built-in answers, because it
-           works without an account. */
+           wake, so requests wait up to 2 minutes and the UI shows three
+           small dots while waiting. A cold first question can need the
+           full wait (a minute to wake, then the orchestrator, the model,
+           and the fallback if the main model is at capacity), so the
+           timeout is 2 minutes, not 70 seconds. Login and create-account
+           never fake success: if the server cannot be reached or answers
+           with an error, the person stays on the form with a plain-language
+           message saying so. Only the public chat box falls back to
+           built-in answers, because it works without an account. */
         var API_BASE='';
         var API_TIMEOUT_MS=120000;
-        var WAKE_TEXT='waking up the server...';
         /* Wake the free-tier server as soon as the page opens, so it is
            ready by the time someone taps Login or Create Account. */
         try{ fetch(API_BASE+'/health').catch(function(){}); }catch(e){}
@@ -1372,6 +1375,12 @@
 
         /* ===== Chat answers (unchanged knowledge) ===== */
         function addMsg(text, who){ var d=document.createElement('div'); d.className='msg '+who; d.textContent=text; chatLog.appendChild(d); d.scrollIntoView({block:'nearest'}); return d; }
+        /* Waiting state: three small squares fading in sequence, one two
+           three. No words — the app never says "waking up the server".
+           finishBotMsg replaces the dots with the reply (textContent). */
+        var DOTS_HTML='<span class="typing-dots" aria-label="Working"><i></i><i></i><i></i></span>';
+        function addTypingMsg(){ var d=document.createElement('div'); d.className='msg bot'; d.innerHTML=DOTS_HTML; chatLog.appendChild(d); d.scrollIntoView({block:'nearest'}); return d; }
+        function showDots(el){ if(el) el.innerHTML=DOTS_HTML; }
         function finishBotMsg(d, text, sources){ d.textContent=text; if(signedIn && Array.isArray(sources) && sources.length){ var src=document.createElement('div'); src.className='src-list'; sources.slice(0,4).forEach(function(sc){ var row=document.createElement('div'); row.className='src-row'; var t=document.createElement('span'); t.textContent=sc.title||'Source'; row.appendChild(t); var st=document.createElement('button'); st.type='button'; st.className='star-btn'; st.textContent='☆'; st.setAttribute('aria-label','Star this resource'); st.addEventListener('click', function(){ starSource(sc); st.textContent='★'; st.disabled=true; }); row.appendChild(st); src.appendChild(row); }); d.appendChild(src); } d.scrollIntoView({block:'nearest'}); }
         var chatHistory=[];
         var pendingAttachments=[];
@@ -1438,14 +1447,28 @@
           var shown=q; if(atts.length){ var names=atts.map(function(a){ return a.name; }).join(', '); shown=(q ? ('📎 '+names+'\n'+q) : ('📎 '+names)); } addMsg(shown,'user');
           var history=chatHistory.slice(-20);
           chatHistory.push({role:'user', content:shown}); if(chatHistory.length>20) chatHistory=chatHistory.slice(-20);
-          var pending=addMsg(WAKE_TEXT,'bot');
-          var payload={message:q, history:history}; if(atts.length) payload.attachments=atts; apiPost(anonMode ? '/api/chat-anon' : '/api/chat', payload).then(function(r){
-            var reply=null;
-            if(r.reached && r.ok && r.data && typeof r.data.reply==='string' && r.data.reply) reply=r.data.reply;
-            if(reply===null) reply = currentLang==='es' ? 'Lo siento, no pude obtener una respuesta ahora mismo. Inténtalo de nuevo en un momento.' : "Sorry, I couldn't get an answer right now. Try again in a bit.";
-            chatHistory.push({role:'assistant', content:reply}); if(chatHistory.length>20) chatHistory=chatHistory.slice(-20);
-            finishBotMsg(pending, reply, (r.data && Array.isArray(r.data.sources)) ? r.data.sources : null);
-          });
+          var pending=addTypingMsg();
+          var payload={message:q, history:history}; if(atts.length) payload.attachments=atts;
+          var path=anonMode ? '/api/chat-anon' : '/api/chat';
+          function send(remaining){
+            apiPost(path, payload).then(function(r){
+              var reply=null;
+              if(r.reached && r.ok && r.data && typeof r.data.reply==='string' && r.data.reply) reply=r.data.reply;
+              if(reply===null && !r.reached && remaining>0){
+                // The request never reached the server — a dropped
+                // connection (the phone switched windows while it was in
+                // flight, or the network blipped) is not a failed answer.
+                // Same question once more, dots still showing, before
+                // giving up.
+                send(remaining-1);
+                return;
+              }
+              if(reply===null) reply = currentLang==='es' ? 'Lo siento, no pude obtener una respuesta ahora mismo. Inténtalo de nuevo en un momento.' : "Sorry, I couldn't get an answer right now. Try again in a bit.";
+              chatHistory.push({role:'assistant', content:reply}); if(chatHistory.length>20) chatHistory=chatHistory.slice(-20);
+              finishBotMsg(pending, reply, (r.data && Array.isArray(r.data.sources)) ? r.data.sources : null);
+            });
+          }
+          send(1);
         }
         var TOPICS={en:[['Shelter tonight','Where can I find shelter tonight?'],['Bus & rides','How do I get a bus or a ride?'],['Mental health','I need mental health help'],['My pet','Can I keep my pet if I go to a shelter?'],['Benefits & forms','Help me with a benefits form'],['File a complaint','How do I file a complaint?'],['Food','Where can I get food today?']],es:[['Refugio esta noche','¿Dónde puedo encontrar refugio esta noche?'],['Autobús y transporte','¿Cómo consigo un autobús o transporte?'],['Salud mental','Necesito ayuda de salud mental'],['Mi mascota','¿Puedo quedarme con mi mascota si voy a un refugio?'],['Beneficios y formularios','Ayúdame con un formulario de beneficios'],['Presentar una queja','¿Cómo presento una queja?'],['Comida','¿Dónde puedo conseguir comida hoy?']]};
         var grid=document.getElementById('quickGrid');
@@ -1512,7 +1535,7 @@
           var phrase=document.getElementById('loginPhrase').value;
           if(!name||!phrase){ loginNote.textContent='Enter your name and your phrase.'; return; }
           if(loginInFlight) return; loginInFlight=true;
-          loginNote.textContent=WAKE_TEXT;
+          showDots(loginNote);
           apiPost('/api/auth/login', {username:name, phrase:phrase}).then(function(r){
             if(!r.ok){ loginInFlight=false; loginNote.textContent=friendlyAuthError(r, 'Invalid username or personal phrase.'); return; }
             var displayName=name;
@@ -1606,7 +1629,7 @@
             var qAfterCreate=pendingQuestion; pendingQuestion=null; if(qAfterCreate) ask(qAfterCreate);
           }
           var note5=document.getElementById('note5');
-          if(note5) note5.textContent=WAKE_TEXT;
+          if(note5) showDots(note5);
           apiPost('/api/auth/register', payload).then(function(r){
             if(!r.reached){ createInFlight=false; if(note5) note5.textContent='Could not reach the StreetChat server, so your account was not created. Check your connection, wait a moment, and try again.'; return; }
             if(!r.ok){ createInFlight=false; if(note5) note5.textContent=friendlyAuthError(r, 'Could not create an account. Please try again.'); return; }
@@ -1639,7 +1662,7 @@
         document.getElementById('forgotGo').addEventListener('click', function(){
           var uname=document.getElementById('forgotName').value.trim();
           if(!uname){ forgotNote.textContent='Enter your username first.'; return; }
-          forgotNote.textContent=WAKE_TEXT;
+          showDots(forgotNote);
           apiPost('/api/auth/hint', {username:uname}).then(function(r){
             if(r.reached && r.ok){ showHintResult(r.data && (r.data.hintQuestion||r.data.hint) ? (r.data.hintQuestion||r.data.hint) : ''); return; }
             if(demoAccount && demoAccount.username===uname.toLowerCase() && demoAccount.hintQuestion){ showHintResult(demoAccount.hintQuestion); return; }
@@ -1731,7 +1754,7 @@
           var txt=document.getElementById('journalText').value.trim();
           var note=document.getElementById('journalNote');
           if(!txt) return;
-          if(note) note.textContent=WAKE_TEXT;
+          if(note) showDots(note);
           apiPost('/api/journal', {entryText:txt}).then(function(r){
             if(!r.reached){ if(note) note.textContent='Could not reach the server, so your entry was not saved. Try again in a moment.'; return; }
             if(!r.ok){ if(note) note.textContent='Your entry was not saved. Try again.'; return; }

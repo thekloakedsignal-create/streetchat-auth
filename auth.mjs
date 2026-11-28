@@ -27,6 +27,13 @@ function normPart(s) {
   return String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+// Space-insensitive username key: lowercase, no whitespace at all.
+// "Rose Loops", "RoseLoops" and "roseloops" all become "roseloops".
+// The stored username keeps its space; only lookups use this key.
+function usernameKey(s) {
+  return normPart(s).replace(/ /g, '');
+}
+
 function normalizeUsername(firstName, lastName, middleInitial) {
   const first = normPart(firstName);
   const last = normPart(lastName);
@@ -98,6 +105,11 @@ export async function registerUser(sql, { firstName, lastName, middleInitial, ph
 
   const hash = await argon2.hash(String(phrase), { type: argon2.argon2id });
   for (const username of candidates) {
+    // Space-insensitive collision: "test person" and "testperson" are the
+    // same account at login, so they must never both exist.
+    const key = usernameKey(username);
+    const taken = await sql`SELECT 1 FROM users WHERE REPLACE(LOWER(username), ' ', '') = ${key} LIMIT 1`;
+    if (taken.length) continue;
     try {
       const rows = await sql`
         INSERT INTO users (username, display_name, password_hash, middle_initial,
@@ -125,10 +137,11 @@ export async function registerUser(sql, { firstName, lastName, middleInitial, ph
  * so the answer never confirms whether the account exists.
  */
 export async function getHintQuestion(sql, username) {
-  const normalized = normPart(username);
-  if (!normalized) return { ok: true, hintQuestion: null };
+  const key = usernameKey(username);
+  if (!key) return { ok: true, hintQuestion: null };
   const rows = await sql`
-    SELECT hint_question FROM users WHERE username = ${normalized}`;
+    SELECT hint_question FROM users WHERE REPLACE(LOWER(username), ' ', '') = ${key}`;
+  if (rows.length !== 1) return { ok: true, hintQuestion: null };
   return { ok: true, hintQuestion: rows[0]?.hint_question ?? null };
 }
 
@@ -138,11 +151,13 @@ export async function getHintQuestion(sql, username) {
  * does not exist, the phrase is wrong, or the account is temporarily locked.
  */
 export async function loginUser(sql, { username, phrase }) {
-  const normalized = normPart(username);
+  const key = usernameKey(username);
   const rows = await sql`
     SELECT id, username, display_name, password_hash, status, failed_attempts, locked_until
-    FROM users WHERE username = ${normalized}`;
-  const user = rows[0];
+    FROM users WHERE REPLACE(LOWER(username), ' ', '') = ${key}`;
+  // Ambiguous (more than one account strips to the same key) is treated
+  // like unknown: generic failure, no account reached by mistake.
+  const user = rows.length === 1 ? rows[0] : undefined;
 
   if (!user) {
     await argon2.verify(await getDummyHash(), String(phrase ?? ''));

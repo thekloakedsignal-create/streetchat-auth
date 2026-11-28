@@ -388,7 +388,7 @@
         <form id="createForm" novalidate>
           <section class="create-step" data-step="1" aria-labelledby="cs1Title">
             <h3 id="cs1Title">Your name</h3>
-            <p>Your username will be your first and last name, with a space between them — like Rose Loops.</p>
+            <p>Your username will be your first and last name. No email or phone needed to sign up.</p>
             <label for="regFirst">First name</label>
             <input id="regFirst" type="text" autocomplete="given-name" placeholder="First name" />
             <label for="regLast">Last name</label>
@@ -955,15 +955,15 @@
     <!-- LOGIN -->
     <dialog id="loginDlg" aria-labelledby="loginTitle">
       <h2 id="loginTitle">Log in</h2>
-      <p>Your username is your first and last name, with a space between them — like Rose Loops, not RoseLoops. Your password is a phrase only you would pick — no email or phone needed.</p>
+      <p>Your username is your first and last name. Your password is a phrase only you would pick — no email or phone needed.</p>
       <form id="loginForm" method="dialog">
-        <label for="loginName">Username — first and last name, with a space</label><input id="loginName" type="text" autocomplete="username" placeholder="First Last" />
+        <label for="loginName">Username</label><input id="loginName" type="text" autocomplete="username" placeholder="janedoe - first and last name one word" />
         <label for="loginPhrase">Your phrase</label><div class="pass-row"><input id="loginPhrase" type="password" autocomplete="current-password" placeholder="Your memorable phrase" /><button class="pass-eye" type="button" data-for="loginPhrase" aria-label="Show phrase" aria-pressed="false">👁</button></div>
         <p class="form-note" id="loginNote" role="status"></p>
         <button class="forgot-link" type="button" id="forgotBtn">Forgot your phrase?</button>
         <div id="forgotPanel" hidden>
-          <label for="forgotName">Your username (first and last name, with a space)</label>
-          <input id="forgotName" type="text" autocomplete="username" placeholder="First Last" />
+          <label for="forgotName">Your username (first and last name)</label>
+          <input id="forgotName" type="text" autocomplete="username" placeholder="janedoe - first and last name one word" />
           <p class="form-note" id="forgotNote" role="status"></p>
           <div class="dlg-actions"><button class="dlg-go" type="button" id="forgotGo">Show my hint question</button></div>
         </div>

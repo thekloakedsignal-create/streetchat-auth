@@ -39,6 +39,12 @@ try {
   const l1 = await loginUser(sql, { username: 'TEST PERSON', phrase: 'river stone morning' });
   check('login with UPPERCASE username works', l1.ok && l1.user.username === 'test person', JSON.stringify(l1));
 
+  // 4b. Space-insensitive login (Rose 2026-11-27): one word, any case.
+  const l1b = await loginUser(sql, { username: 'testperson', phrase: 'river stone morning' });
+  check('login with no space works', l1b.ok && l1b.user.username === 'test person', JSON.stringify(l1b));
+  const l1c = await loginUser(sql, { username: 'TestPerson', phrase: 'river stone morning' });
+  check('login with no space + mixed case works', l1c.ok && l1c.user.username === 'test person', JSON.stringify(l1c));
+
   // 5. Wrong phrase -> same generic message, no user info leaked.
   const l2 = await loginUser(sql, { username: 'test person', phrase: 'wrong phrase here' });
   check('wrong phrase -> generic failure', !l2.ok && l2.error === GENERIC_FAILURE, JSON.stringify(l2));

@@ -53,9 +53,9 @@ function renderLive(live) {
     const lines = live.results.map(
       (r, i) => `[LIVE ${i + 1}] ${r.title ?? 'Untitled'} — ${r.url ?? 'no URL'}\n${r.content ?? ''}`,
     );
-    parts.push(
-      `From a live web search just now (Tavily — fresher than the database, but verify before you rely on it; never invent a number or address from it):\n\n${lines.join('\n\n')}`,
-    );
+    // The orchestrator hands the information to the model and the model
+    // responds. No disclaimer on it — a live web search is current.
+    parts.push(lines.join('\n\n'));
   }
   if (live.sourceChecks?.length) {
     const lines = live.sourceChecks.map((c) => {

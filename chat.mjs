@@ -3,22 +3,23 @@
 //   chat({ userId, message, history }) ->
 //     { reply, sources, journalUsed, sufficient, topSimilarity }
 //
-// The flow (plain RAG — Retrieval-Augmented Generation, nothing more):
-//   0. Gate (gate.mjs): does this message call for information or a
-//      resource, or is it just conversation? Semantic similarity to NEED
-//      vs CHAT examples decides; keywords only aid the score. Plain
-//      conversation skips retrieval entirely — no RAG query, no web
-//      search — the model just talks, with journals + history. When in
-//      doubt, retrieve.
+// The flow:
+//   0. Orchestrator (orchestrator.mjs, Ernie 5.5 free): reads the message
+//      and decides — database search, and exactly what the embedding
+//      model should pull; web search, only when the database is probably
+//      not enough; memory to write; what belongs in a tab. It replaces
+//      the old gate (gate.mjs is kept only as a fallback when Ernie
+//      cannot be reached). Plain conversation skips retrieval entirely.
 //   1. Resolve the user (display name) from auth.mjs when a userId is given.
-//   2. RAG retrieval (rag.mjs) + live web (live.mjs, Tavily), in PARALLEL:
+//   2. RAG retrieval (rag.mjs) + live web (live.mjs, Tavily, only when
+//      the orchestrator said the database is probably not enough):
 //      the tiny EMBEDDING model (qwen3-embedding-0-6b, 0.6B, via the Neon
-//      AI Gateway) turns the message into numbers; vector search over the
-//      database applies the metadata tag filters (cost_tier, no_id_needed,
-//      walk_in) with the street-context defaults (free first, paid
-//      excluded); Tavily searches the live web at the same time. The chat
-//      model never searches tags and never reads embeddings — retrieval
-//      is the system's job, generation is the model's job.
+//      AI Gateway) turns the orchestrator's search query into numbers;
+//      vector search over the database applies the metadata tag filters
+//      (cost_tier, no_id_needed, walk_in) with the street-context defaults
+//      (free first, paid excluded). The chat model never searches tags
+//      and never reads embeddings — retrieval is the system's job,
+//      generation is the model's job.
 //   3. Journal context (journals.mjs): the personal journal for this user
 //      and the general journal, both by embedding similarity + recency.
 //      The gate's message embedding is reused, so the gateway is called
@@ -41,9 +42,10 @@
 import { loadEnv } from './env.mjs';
 import { retrieveRagWithLive } from './live.mjs';
 import { needsRetrieval } from './gate.mjs';
-import { buildChatPrompt } from './prompt.mjs';
+import { decide, runSaves, tabInstruction } from './orchestrator.mjs';
+import { buildChatPrompt, FALLBACK_PERSONA } from './prompt.mjs';
 import { getJournalContext } from './journals.mjs';
-import { getFeatherlessModel, invokeWithRetries } from './model.mjs';
+import { getFeatherlessModel, getFallbackModel, fallbackAvailable, invokeWithRetries } from './model.mjs';
 import { getUserById } from './auth.mjs';
 import { neon } from '@neondatabase/serverless';
 import { PDFParse } from 'pdf-parse';
@@ -93,31 +95,67 @@ export async function normalizeAttachments(raw) {
 }
 
 // Gate + retrieval + journals for one turn, shared by chat() and
-// chatStream(). Returns { gate, rag, journals } where rag is null when
-// the gate skipped retrieval (plain conversation — no RAG, no Tavily).
-// The gate's message embedding is reused for the RAG search and the
-// journals, so a retrieving turn embeds the message once.
-async function gatherContext({ message, topK, category, userId, envObj, forceSkipRetrieval = false }) {
+// chatStream(). The orchestrator (Ernie, orchestrator.mjs) decides:
+// does this need the database, and exactly what should the embedding
+// model pull? Does it need the web? What belongs in a tab?
+// If the orchestrator cannot be reached, the old gate answers instead,
+// so a bad orchestrator call never drops a resource request.
+// Returns { gate, rag, journals, decision } where rag is null when the
+// orchestrator said no retrieval (plain conversation — no RAG, no web).
+async function gatherContext({ message, topK, category, userId, envObj, history = [], forceSkipRetrieval = false }) {
   if (forceSkipRetrieval) {
     const journals = await getJournalContext({ userId, queryText: message, limit: 3, env: envObj });
-    return { gate: { retrieve: false, reason: 'attachment-only' }, rag: null, journals };
+    return { gate: { retrieve: false, reason: 'attachment-only' }, rag: null, journals, decision: null };
   }
-  const gate = await needsRetrieval(message, { env: envObj });
-  if (!gate.retrieve) {
+  // Orchestrator first. On any failure, fall back to the gate.
+  let decision = null;
+  try {
+    decision = await decide({ message, history, env: envObj });
+  } catch (e) {
+    console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_failed', error: String(e?.message ?? e).slice(0, 200) }));
+    decision = null;
+  }
+  if (!decision) {
+    const gate = await needsRetrieval(message, { env: envObj });
+    if (!gate.retrieve) {
+      const journals = await getJournalContext({ userId, queryText: message, limit: 3, env: envObj });
+      return { gate, rag: null, journals, decision: null };
+    }
+    const rag = await retrieveRagWithLive({
+      query: message,
+      topK,
+      category,
+      queryEmbedding: gate.queryEmbedding ?? undefined,
+      env: envObj,
+    });
+    const journals = await getJournalContext({ userId, queryEmbedding: rag.queryEmbedding, limit: 3, env: envObj });
+    return { gate, rag, journals, decision: null };
+  }
+  const gate = {
+    retrieve: decision.needs_search,
+    reason: decision.needs_search ? 'orchestrator-search' : 'orchestrator-chat',
+    semantic: null,
+    keyword: { matched: false, signals: [] },
+    queryEmbedding: null,
+  };
+  if (!decision.needs_search) {
     const journals = await getJournalContext({
       userId,
       queryText: message,
       limit: 3,
       env: envObj,
     });
-    return { gate, rag: null, journals };
+    return { gate, rag: null, journals, decision };
   }
+  // The orchestrator's search_query is exactly what the embedding
+  // model pulls — not the whole message. The web leg runs only when
+  // the orchestrator said the database is probably not enough.
   const rag = await retrieveRagWithLive({
-    query: message,
+    query: decision.search_query || message,
     topK,
     category,
-    queryEmbedding: gate.queryEmbedding ?? undefined,
     env: envObj,
+    live: decision.needs_web,
   });
   const journals = await getJournalContext({
     userId,
@@ -125,10 +163,10 @@ async function gatherContext({ message, topK, category, userId, envObj, forceSki
     limit: 3,
     env: envObj,
   });
-  return { gate, rag, journals };
+  return { gate, rag, journals, decision };
 }
 
-function promptFor({ user, journals, rag, history, userFacts, message, gate, attachments = [] }) {
+function promptFor({ user, journals, rag, history, userFacts, message, gate, attachments = [], systemPrompt = undefined, orchestratorNote = null }) {
   return buildChatPrompt({
     user,
     journalUser: journals.personal,
@@ -142,6 +180,8 @@ function promptFor({ user, journals, rag, history, userFacts, message, gate, att
     live: rag ? rag.live : null,
     retrievalSkipped: !gate.retrieve,
     attachments,
+    orchestratorNote,
+    ...(systemPrompt ? { systemPrompt } : {}),
   });
 }
 
@@ -347,29 +387,68 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
     user = await getUserById(sql, userId);
   }
 
-  const { gate, rag, journals } = await gatherContext({ message: effectiveMessage, topK, category, userId, envObj, forceSkipRetrieval });
+  const { gate, rag, journals, decision } = await gatherContext({ message: effectiveMessage, topK, category, userId, envObj, history, forceSkipRetrieval });
 
-  const messages = promptFor({ user, journals, rag, history, userFacts, message: effectiveMessage, gate, attachments: atts });
+  // Orchestrator saves (backend only): memory, and anything the person
+  // explicitly asked to save — a contact, an appointment, a goal.
+  // Runs before the prompt, so the main model can confirm the save.
+  let saved = [];
+  if (decision && userId) {
+    try {
+      const sql = neon(envObj.DATABASE_URL);
+      ({ saved } = await runSaves({ sql, userId, decision, env: envObj }));
+    } catch (e) {
+      console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_saves_failed', error: String(e?.message ?? e).slice(0, 200) }));
+    }
+  }
+  const notes = [];
+  const tabNote = decision ? tabInstruction(decision) : null;
+  if (tabNote) notes.push(tabNote);
+  if (decision?.creative_type) {
+    notes.push(`The person wants to make a ${decision.creative_type}${decision.creative_prompt ? `: ${decision.creative_prompt}` : ''}. Tell them they can make it in Art Studio from the menu.`);
+  }
+  const orchestratorNote = notes.length ? notes.join(' ') : null;
 
-  const res = await invokeWithRetries(model, messages);
+  const messages = promptFor({ user, journals, rag, history, userFacts, message: effectiveMessage, gate, attachments: atts, orchestratorNote });
+
+  // Featherless first, always. Only after three failed Featherless
+  // responses does the live OpenRouter fallback model answer — a real
+  // model call, never a pre-written script. The fallback uses the same
+  // system prompt plus Rose's voice exemplar (FALLBACK_PERSONA), because
+  // it was never trained on PERSONA. If no fallback key is set, the
+  // Featherless error propagates as before.
+  let res;
+  let usedFallback = false;
+  let activeMessages = messages;
+  try {
+    res = await invokeWithRetries(model, messages, { maxAttempts: 3 });
+  } catch (err) {
+    if (!fallbackAvailable(envObj)) throw err;
+    const fallbackModel = getFallbackModel(envObj);
+    activeMessages = promptFor({ user, journals, rag, history, userFacts, message: effectiveMessage, gate, attachments: atts, systemPrompt: FALLBACK_PERSONA, orchestratorNote });
+    res = await invokeWithRetries(fallbackModel, activeMessages, { maxAttempts: 2 });
+    usedFallback = true;
+  }
   let reply = replyText(res);
   let retries = 0;
   let thinkingOnly = isThinkingOnly(reply);
   // The model sometimes answers with only a thinking preamble and stops.
   // One retry with a warmer temperature usually gets the direct answer.
-  // If the retry also only thinks, return it anyway and flag it — the
-  // caller (and the report) can see it happened instead of silently
-  // serving a non-answer.
+  // If the retry also only thinks, do NOT serve the thinking to the
+  // person — return a short honest message instead. The retry uses
+  // whichever model answered.
   if (thinkingOnly) {
-    const retryModel = getFeatherlessModel(envObj, { temperature: 0.7 });
-    const retryRes = await invokeWithRetries(retryModel, messages);
+    const retryModel = usedFallback
+      ? getFallbackModel(envObj, { temperature: 0.7 })
+      : getFeatherlessModel(envObj, { temperature: 0.7 });
+    const retryRes = await invokeWithRetries(retryModel, activeMessages);
     const retryReply = replyText(retryRes);
     retries = 1;
     if (!isThinkingOnly(retryReply)) {
       reply = retryReply;
       thinkingOnly = false;
     } else {
-      reply = retryReply;
+      reply = "Sorry, I couldn't get an answer right now. Try again in a bit.";
     }
   }
 
@@ -391,6 +470,14 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
     topSimilarity: rag ? rag.topSimilarity : 0,
     hotlinesMatched: rag ? rag.hotlinesMatched : [],
     retrieved: gate.retrieve,
+    usedFallback,
+    orchestrator: decision ? {
+      needsSearch: decision.needs_search,
+      searchQuery: decision.search_query,
+      needsWeb: decision.needs_web,
+      tab: decision.tab,
+      saved,
+    } : null,
     gate: {
       reason: gate.reason,
       needSim: gate.semantic?.needSim ?? null,
@@ -424,9 +511,9 @@ export async function* chatStream({ userId = null, message, history = [], topK =
     user = await getUserById(sql, userId);
   }
 
-  const { gate, rag, journals } = await gatherContext({ message, topK, category, userId, envObj });
+  const { gate, rag, journals, decision } = await gatherContext({ message, topK, category, userId, envObj, history });
 
-  const messages = promptFor({ user, journals, rag, history, userFacts, message, gate });
+  const messages = promptFor({ user, journals, rag, history, userFacts, message, gate, orchestratorNote: decision ? tabInstruction(decision) : null });
 
   const stream = await model.stream(messages);
   for await (const chunk of stream) {

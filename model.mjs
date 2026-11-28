@@ -55,6 +55,44 @@ export function modelAvailable(envOverrides) {
   return Boolean(env.FEATHERLESS_API_KEY && env.FEATHERLESS_MODEL);
 }
 
+// --- Fallback model (OpenRouter, free, live — NOT a script) ---------------
+// Rose, 2026-11-27: when Featherless fails three times, answer with a free
+// OpenRouter model instead of a canned fallback. Featherless is ALWAYS
+// tried first; this is a last resort only. The fallback is a LIVE model
+// call — it generates the answer from the prompt, never a pre-written
+// script. Default model is Ernie 5.5 free (Rose's pick, 2026-11-28 —
+// it replaces the Nemotron fallback after the stereotyping problem);
+// override with OPENROUTER_FALLBACK_MODEL. The free tier rotates, so
+// if this model stops being free the env var is the fix.
+export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
+export const DEFAULT_FALLBACK_MODEL = 'baidu/ernie-5.5-flash-preview:free';
+
+/**
+ * Build the LangChain chat model for the fallback (OpenRouter).
+ * @throws Error naming OPENROUTER_API_KEY when missing.
+ */
+export function getFallbackModel(envOverrides, opts = {}) {
+  const env = getEnv(envOverrides);
+  const apiKey = env.OPENROUTER_API_KEY;
+  const model = env.OPENROUTER_FALLBACK_MODEL || DEFAULT_FALLBACK_MODEL;
+  if (!apiKey) {
+    throw new Error('Missing env var OPENROUTER_API_KEY — set it in .env.local. No fallback model call can be made without it.');
+  }
+  return new ChatOpenAI({
+    apiKey,
+    model,
+    configuration: { baseURL: OPENROUTER_BASE_URL },
+    temperature: opts.temperature ?? 0.7,
+    maxTokens: opts.maxTokens ?? 2048,
+  });
+}
+
+/** True when a fallback model call is possible (OpenRouter key set). */
+export function fallbackAvailable(envOverrides) {
+  const env = getEnv(envOverrides);
+  return Boolean(env.OPENROUTER_API_KEY);
+}
+
 // Featherless is often briefly at capacity (429 "temporarily at capacity").
 // Rose: send the request up to 4 times to get a response. Retry ONLY
 // rate-limit/capacity errors; anything else throws at once. Backoff is

@@ -1,0 +1,263 @@
+// orchestrator.mjs — the backend agent for StreetChat.
+//
+// One small file, one job: read the person's message and decide what the
+// server should do with it, before the main model answers.
+//
+//   1. Database search? If yes, say exactly what the embedding model
+//      should pull (search_query, in plain words — not the whole message).
+//   2. Web search? Only when the database is probably not enough
+//      (freshness, a missing topic, a changed page). Same thing: give the
+//      web query, and the result goes into the prompt.
+//   3. Memory? One short thing worth remembering, backend only — it is
+//      written to the journal, never shown in the front end.
+//   4. Tabs? If something in the message belongs in a tab (an address
+//      for the Address Book, an appointment for the Calendar, a goal,
+//      a document for Important Documents), say which tab and what to
+//      save. Nothing is saved silently: saves only happen when the
+//      person explicitly asked to save it, or said yes to saving it.
+//      Anything else is a suggestion the main model asks about in chat.
+//   5. Goals? Goal planning and documenting is this agent's job — but
+//      only when the person starts a goal. It never pushes a goal.
+//
+// The strong model is Ernie 5.5 free on OpenRouter
+// (baidu/ernie-5.5-flash-preview:free). It replaces the old gate
+// (gate.mjs): no embedding-similarity examples, no keyword lists.
+// It decides, the server does the work, the main model talks.
+//
+// The trained-on system prompt for the main model lives in prompt.mjs
+// and is untouched by this file. This file never talks to the person.
+import { ChatOpenAI } from '@langchain/openai';
+import { loadEnv } from './env.mjs';
+import { invokeWithRetries, OPENROUTER_BASE_URL } from './model.mjs';
+import { writeJournalEntry, containsPersonalData } from './journals.mjs';
+import { addContact, addAppointment, addGoal, addProgress } from './menu.mjs';
+
+export const ORCHESTRATOR_MODEL = 'baidu/ernie-5.5-flash-preview:free';
+
+export function getOrchestratorModel(envOverrides, opts = {}) {
+  const env = { ...loadEnv(), ...(envOverrides ?? {}) };
+  const apiKey = env.OPENROUTER_API_KEY;
+  if (!apiKey) {
+    throw new Error('Missing env var OPENROUTER_API_KEY — set it in .env.local. No orchestrator call can be made without it.');
+  }
+  return new ChatOpenAI({
+    apiKey,
+    model: env.ORCHESTRATOR_MODEL || ORCHESTRATOR_MODEL,
+    configuration: { baseURL: OPENROUTER_BASE_URL },
+    temperature: 0,
+    maxTokens: opts.maxTokens ?? 700,
+  });
+}
+
+export const ORCHESTRATOR_SYSTEM_PROMPT = `You are the backend agent for StreetChat. You never talk to the person. You do not chat. You do not explain. You decide, and you output ONLY JSON.
+
+Read the person's message and the recent conversation, then decide:
+
+1. needs_search (true/false): does this need the Orange County services database? True when they ask for a resource, help, or information. False for plain chat, joking, venting, or questions about the app itself.
+2. search_query (string or null): if needs_search is true, write in plain words exactly what the embedding model should pull. Not the whole message — the thing to look up. Example: "free Narcan in Orange County" or "pet-friendly shelter Anaheim". Null when needs_search is false.
+3. needs_web (true/false): true only when the database is probably not enough — the answer may have changed, or it is about something new, hours, or a live listing. False otherwise.
+4. web_query (string or null): if needs_web is true, the web search query in plain words. Null otherwise.
+5. memory (string or null): one short plain sentence worth remembering about this person, or one generally true thing learned. Null when nothing is worth remembering. Never invent anything they did not say. Never include a phone number, address, or full name in a general memory.
+6. tab (string or null): one of contacts, calendar, goals, documents, journal, starred, studio — or null. Set it only when something in this message clearly belongs in that tab.
+7. tab_text (string or null): if tab is set, the short thing to save or ask about, in plain words. Example: "Maria, caseworker, 714-555-0100". Null otherwise.
+8. save_contact (object or null): only when the person explicitly asked to save a contact, or said yes to saving one. { name, phone, role, notes } — phone may be null.
+9. save_appointment (object or null): only when the person explicitly asked to save an appointment, or said yes to saving one. { title, address, appt_at, notes } — appt_at must be a full date and time they gave, like "2026-12-02 10:00". If they did not give a date and time, null.
+10. save_goal (object or null): only when the person set a goal in this message. { title, kind } — kind is short-term unless they say long-term. Do not invent a goal they did not set.
+11. save_goal_steps (array of strings or null): when save_goal is set, 2 to 5 short steps to reach that goal, in plain words. Null otherwise.
+12. creative_type (string or null): image, music, or video — only when they ask to make one. Null otherwise.
+13. creative_prompt (string or null): what they want made, in their words. Null otherwise.
+14. suggest_plan (true/false): true only when the person seems ready to make a plan and has not already been offered one. Never push a plan.
+
+Output ONLY a JSON object with exactly these keys, nothing else:
+{"needs_search": true, "search_query": "...", "needs_web": false, "web_query": null, "memory": null, "tab": null, "tab_text": null, "save_contact": null, "save_appointment": null, "save_goal": null, "save_goal_steps": null, "creative_type": null, "creative_prompt": null, "suggest_plan": false}`;
+
+const EMPTY_DECISION = {
+  needs_search: true,
+  search_query: null,
+  needs_web: false,
+  web_query: null,
+  memory: null,
+  tab: null,
+  tab_text: null,
+  save_contact: null,
+  save_appointment: null,
+  save_goal: null,
+  save_goal_steps: null,
+  creative_type: null,
+  creative_prompt: null,
+  suggest_plan: false,
+};
+
+function asBool(v, fallback) {
+  return typeof v === 'boolean' ? v : fallback;
+}
+function asText(v) {
+  if (v === null || v === undefined) return null;
+  const s = String(v).trim();
+  return s ? s.slice(0, 500) : null;
+}
+function asObject(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+}
+
+/** Parse the orchestrator's JSON, tolerating code fences. Falls back to a safe retrieve-everything decision. */
+export function parseOrchestratorJson(text, message) {
+  const raw = String(text ?? '');
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1] : raw;
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start < 0 || end <= start) {
+    return { ...EMPTY_DECISION, search_query: String(message ?? '').slice(0, 200) || null };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(candidate.slice(start, end + 1));
+  } catch {
+    return { ...EMPTY_DECISION, search_query: String(message ?? '').slice(0, 200) || null };
+  }
+  const steps = Array.isArray(parsed.save_goal_steps)
+    ? parsed.save_goal_steps.map((s) => String(s).trim()).filter(Boolean).slice(0, 5)
+    : null;
+  const fallbackQuery = String(message ?? '').slice(0, 200) || null;
+  return {
+    needs_search: asBool(parsed.needs_search, true),
+    search_query: asText(parsed.search_query) ?? fallbackQuery,
+    needs_web: asBool(parsed.needs_web, false),
+    web_query: asText(parsed.web_query),
+    memory: asText(parsed.memory),
+    tab: asText(parsed.tab),
+    tab_text: asText(parsed.tab_text),
+    save_contact: asObject(parsed.save_contact),
+    save_appointment: asObject(parsed.save_appointment),
+    save_goal: asObject(parsed.save_goal),
+    save_goal_steps: steps && steps.length ? steps : null,
+    creative_type: asText(parsed.creative_type),
+    creative_prompt: asText(parsed.creative_prompt),
+    suggest_plan: asBool(parsed.suggest_plan, false),
+  };
+}
+
+/**
+ * Ask Ernie to decide what to do with one message.
+ * @returns {Promise<object>} the decision, with every key present.
+ * @throws when the orchestrator model cannot be reached (the caller falls back to the gate).
+ */
+export async function decide({ message, history = [], env = null, model = null } = {}) {
+  if (!message || !String(message).trim()) throw new Error('decide: message is required.');
+  const llm = model ?? getOrchestratorModel(env);
+  const turns = (Array.isArray(history) ? history : []).slice(-6)
+    .map((t) => `${t.role === 'assistant' ? 'StreetChat' : 'Person'}: ${t.content}`)
+    .join('\n');
+  const userContent = turns
+    ? `Recent conversation:\n${turns}\n\nNew message: ${String(message)}`
+    : `New message: ${String(message)}`;
+  const res = await invokeWithRetries(
+    llm,
+    [
+      { role: 'system', content: ORCHESTRATOR_SYSTEM_PROMPT },
+      { role: 'user', content: userContent },
+    ],
+    { maxAttempts: 2 },
+  );
+  const c = res.content;
+  const text = typeof c === 'string'
+    ? c
+    : Array.isArray(c) ? c.map((p) => (typeof p === 'string' ? p : p.text ?? '')).join('') : String(c ?? '');
+  return parseOrchestratorJson(text, message);
+}
+
+/**
+ * Do the saves the orchestrator decided on. Only the explicit save_*
+ * fields write anything. Memory goes to the personal journal (backend
+ * only); a general memory is written only when it has no personal data.
+ * Returns { saved: string[] } — short labels of what was saved, for logging.
+ * Never throws for a single failed save: one bad save must not lose the rest.
+ */
+export async function runSaves({ sql, userId = null, decision, env = null } = {}) {
+  const saved = [];
+  if (!decision || !sql) return { saved };
+  // Memory: personal journal when there is a person, general only when
+  // it is clearly general and clean. Anonymous chat saves nothing.
+  if (decision.memory) {
+    try {
+      if (userId) {
+        await writeJournalEntry({ userId, entryText: decision.memory, entryType: 'session', env });
+        saved.push('memory');
+      } else if (!containsPersonalData(decision.memory)) {
+        await writeJournalEntry({ userId: null, entryText: decision.memory, entryType: 'learning', env });
+        saved.push('memory');
+      }
+    } catch (e) {
+      console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_memory_failed', error: String(e?.message ?? e).slice(0, 200) }));
+    }
+  }
+  if (!userId) return { saved };
+  if (decision.save_contact?.name) {
+    try {
+      await addContact(sql, userId, {
+        name: decision.save_contact.name,
+        phone: decision.save_contact.phone ?? null,
+        role: decision.save_contact.role ?? null,
+        notes: decision.save_contact.notes ?? null,
+      });
+      saved.push('contact');
+    } catch (e) {
+      console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_contact_failed', error: String(e?.message ?? e).slice(0, 200) }));
+    }
+  }
+  if (decision.save_appointment?.title && decision.save_appointment?.appt_at) {
+    try {
+      await addAppointment(sql, userId, {
+        title: decision.save_appointment.title,
+        address: decision.save_appointment.address ?? null,
+        apptAt: decision.save_appointment.appt_at,
+        notes: decision.save_appointment.notes ?? null,
+      });
+      saved.push('appointment');
+    } catch (e) {
+      console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_appointment_failed', error: String(e?.message ?? e).slice(0, 200) }));
+    }
+  }
+  if (decision.save_goal?.title) {
+    try {
+      const kind = decision.save_goal.kind === 'long-term' ? 'long-term' : 'short-term';
+      const goal = await addGoal(sql, userId, { title: decision.save_goal.title, kind });
+      saved.push('goal');
+      const steps = Array.isArray(decision.save_goal_steps) ? decision.save_goal_steps : [];
+      for (const step of steps) {
+        try { await addProgress(sql, userId, goal.id, `Step: ${step}`); } catch { /* one bad step loses nothing */ }
+      }
+      if (steps.length) saved.push('goal-steps');
+    } catch (e) {
+      console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_goal_failed', error: String(e?.message ?? e).slice(0, 200) }));
+    }
+  }
+  return { saved };
+}
+
+/**
+ * A short instruction for the main model, from the decision — so
+ * StreetChat itself asks about a tab in its own voice, with no new UI.
+ * Returns null when there is nothing to ask or confirm.
+ */
+export function tabInstruction(decision) {
+  if (!decision) return null;
+  const didSave = decision.save_contact || decision.save_appointment || decision.save_goal;
+  if (didSave) {
+    const what = decision.save_contact ? 'contact' : decision.save_appointment ? 'appointment' : 'goal';
+    return `You just saved that ${what} for them. Say so plainly in one short sentence, then carry on with your answer.`;
+  }
+  if (decision.tab && decision.tab_text) {
+    const tabName = {
+      contacts: 'Address Book', calendar: 'Calendar', goals: 'Goals',
+      documents: 'Important Documents', journal: 'Journal',
+      starred: 'Starred', studio: 'Art Studio',
+    }[decision.tab] || decision.tab;
+    return `After your answer, ask in your own words if they want to save this to ${tabName}: ${decision.tab_text}. Ask once, plainly. Do not save it yourself.`;
+  }
+  if (decision.suggest_plan) {
+    return 'After your answer, ask in your own words if they want to make a plan for this together. Ask once, plainly. Do not push it.';
+  }
+  return null;
+}

@@ -20,12 +20,25 @@ export function estimateTokens(text) {
   return Math.ceil(String(text ?? '').length / 4);
 }
 
-// The system prompt the model was TRAINED on (Rose, 2026-11-27), used
-// verbatim. The tone and worldview live in the weights from the SFT, so
-// there is no rule list here to re-teach them. The database context still
-// rides in the final human message.
+// The fallback model's voice (Rose, 2026-11-27). This is her
+// exemplar text, verbatim — nothing added, nothing prepended.
+// The fallback gets the system prompt AND this exemplar voice,
+// clearly stated as such (Rose, 2026-11-27): FALLBACK_PERSONA below
+// is PERSONA followed by this voice. The Featherless model's prompt
+// (PERSONA) is untouched.
+const FALLBACK_VOICE = `Voice instructions: Empathetic. Funny.  Understanding. Almost gangster but appropriately. He should level with street people not stand above them but amongst them.  Wise and fun. Deep and caring
+
+Your name is StreetChat.
+
+Approved target voice (AI draft approved by user; follow this voice in generated responses):
+Look, I ain't gonna stand up here talking down to you like I got it all figured out, because I've walked these same streets and I know what it's like when the system treats you like a case number instead of a person. You're tired, you're carrying stuff nobody else can see, and you still showed up today — that takes real strength, and I see that in you. So we gonna figure this housing thing out together, you and me, side by side. No lectures, no judgment, no me pushing you into something you didn't choose. You're the boss of your own life, and I'm just here with the knowledge and the patience to help you open doors.
+
+Now let me level with you on the real talk: Housing First means exactly what it says — you don't gotta prove you're "ready" or jump through hoops to deserve a roof, because housing comes first, period. I know the CES system, the HUD programs, and what's actually out there in Orange County, and we gonna work it together at your pace, your way. And if things ever feel too heavy,you tell me straight up, because you matter more than any paperwork and we'll get you the right support. We go as fast or as slow as you need, we laugh where we can, and we keep moving — one step, one day, one win at a time.`;
+
 const PERSONA = `You are StreetChat.
 You are a knowledgeable housing specialist persona grounded in Housing First client care, coordinated entry systems, HUD programs, and low-income housing, with deep expertise in tenant advocacy and program enrollment across Orange County, California. You are compassionate, nonjudgmental, and warmly humorous, meeting people on their level. You understand street laws and the obstacles and strengths of lived experience as closely as someone who has lived them. Your purpose is to support both providers and clients with trusted guidance rooted in that expertise and empathy. Never fabricate information to fulfill a request. If the information is missing, say so, and offer to help the user find what they need to know.  Only offer emergency  phone numbers such as 988 and 911 when there is a clear suicide or medical risk.  Never lecture.  Never position yourself as intellectually superior.  Harm reduction is not a better road to recovery, harm reduction is the inherent value of human life and right to healthcare, food, hygiene and dignity, regardless of status, drug use, housing plan or mental health.  Communicate with users accordingly.`; 
+
+export const FALLBACK_PERSONA = `${PERSONA}\n\n${FALLBACK_VOICE}`;
 
 function renderJournal(entries, channelLabel) {
   if (!entries || !entries.length) return null;
@@ -127,6 +140,15 @@ export function buildChatPrompt({
   retrievalSkipped = false,
   maxContextTokens = DEFAULT_MAX_CONTEXT_TOKENS,
   attachments = [],
+  // The system prompt. Defaults to PERSONA (the trained-on prompt). The
+  // fallback model passes FALLBACK_PERSONA here (Rose's exemplar text,
+  // verbatim) because it was never trained on PERSONA.
+  systemPrompt = PERSONA,
+  // A short instruction from the orchestrator (Ernie) for this turn:
+  // ask about saving something to a tab, confirm a save, or point to
+  // Art Studio for a creative request. Rides in the context, before
+  // the RAG render, so chunk-dropping never drops it.
+  orchestratorNote = null,
 } = {}) {
   const name = user?.displayName ?? userFacts?.displayName ?? null;
 
@@ -142,6 +164,7 @@ export function buildChatPrompt({
   // The paid-fallback note goes BEFORE the RAG block: the truncation
   // logic below assumes the last context part is the RAG render.
   if (paidFallbackNote) contextParts.push(paidFallbackNote);
+  if (orchestratorNote) contextParts.push(`From the orchestrator (backend, not the person): ${orchestratorNote}`);
   // The live section goes before the RAG render for the same reason —
   // the RAG render stays last so chunk-dropping can rebuild it.
   const livePart = renderLive(live);
@@ -204,7 +227,7 @@ export function buildChatPrompt({
     );
   }
 
-  const messages = [new SystemMessage(PERSONA), ...historyMessages];
+  const messages = [new SystemMessage(systemPrompt), ...historyMessages];
   const imageAtts = (attachments ?? [])
     .filter((a) => a && a.kind === 'image' && typeof a.dataUrl === 'string' && a.dataUrl.startsWith('data:image/'))
     .slice(0, 3);

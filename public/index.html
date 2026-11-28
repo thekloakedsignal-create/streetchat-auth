@@ -735,6 +735,7 @@
           <button class="nav-item" type="button" data-view="starred"><span class="nav-icon">★</span><span class="nav-text"><b>Starred</b></span></button>
           <button class="nav-item" type="button" data-view="studio"><span class="nav-icon">✦</span><span class="nav-text"><b>Studio</b></span></button>
           <button class="nav-item" type="button" data-view="journal"><span class="nav-icon">✎</span><span class="nav-text"><b>Journal</b></span></button>
+          <button class="nav-item" type="button" data-view="documents"><span class="nav-icon">🗂</span><span class="nav-text"><b>Important Documents</b></span></button>
           <button class="nav-item" type="button" data-view="goals"><span class="nav-icon">◎</span><span class="nav-text"><b>Goals</b></span></button>
           <button class="nav-item" type="button" data-view="contacts"><span class="nav-icon">◉</span><span class="nav-text"><b>Address Book</b></span></button>
           <button class="nav-item" type="button" data-view="calendar"><span class="nav-icon">▦</span><span class="nav-text"><b>Calendar</b></span></button>
@@ -843,6 +844,20 @@
           <div class="empty" id="journalEmpty">No entries yet.<br>Your first entry could be one line — where you are, what you need next, or something you don't want to forget.</div>
         </section>
 
+        <!-- DOCUMENTS -->
+        <section class="view" id="view-documents" hidden>
+          <div class="view-head"><div><h2>Important Documents</h2><p class="muted">Your important papers, safe in one place. Only you can see them.</p></div></div>
+          <div class="card"><h3>Save a document</h3>
+            <form class="form-stack" id="docForm">
+              <div><label for="docInput">Choose a file</label><input id="docInput" type="file" accept="image/*,.pdf,.txt,.md,.csv" /></div>
+              <div class="row"><div class="auto"><button class="btn" type="submit">Save document</button></div></div>
+              <p class="form-note" id="docNote" role="status"></p>
+            </form>
+          </div>
+          <div id="docList"></div>
+          <div class="empty" id="docEmpty">No documents yet.<br>Save your ID, benefits letters, or forms here so you can find them again.</div>
+        </section>
+
         <!-- GOALS -->
         <section class="view" id="view-goals" hidden>
           <div class="view-head"><div><h2>Goals &amp; Progress</h2><p class="muted">No lectures, no pressure. Pick a goal only when you want one, break it into small steps, and mark steps as you go.</p></div></div>
@@ -850,7 +865,7 @@
           <div class="card"><h3>Add your own goal</h3>
             <form class="form-stack" id="goalForm">
               <div><label for="goalTitle">Goal</label><input id="goalTitle" placeholder="e.g. Get my ID back" /></div>
-              <div class="row"><div><label for="goalSteps">How many small steps?</label><select id="goalSteps"><option>3</option><option>4</option><option>5</option><option>2</option></select></div><div class="auto" style="align-self:end"><button class="btn" type="submit">Add goal</button></div></div>
+              <div class="row"><div class="auto"><button class="btn" type="submit">Add goal</button></div></div>
             </form>
           </div>
           <div id="goalList"></div>
@@ -1051,6 +1066,7 @@
             }catch(e){ finish({reached:false, ok:false, status:0, data:null}); }
           });
         }
+        /* ===== Menu / views ===== */
         var inside = document.getElementById('inside');
         var chatLog = document.getElementById('chatLog');
         var insideInput = document.getElementById('insideInput');
@@ -1071,7 +1087,7 @@
 
         /* ===== Drawer & view switching ===== */
         var drawer=document.getElementById('drawer'), backdrop=document.getElementById('drawerBackdrop'), menuBtn=document.getElementById('menuBtn');
-        var viewNames=['chat','starred','studio','journal','goals','contacts','calendar','peer'];
+        var viewNames=['chat','starred','studio','journal','documents','goals','contacts','calendar','peer'];
         function openDrawer(){ drawer.classList.add('open'); backdrop.classList.add('open'); drawer.setAttribute('aria-hidden','false'); menuBtn.setAttribute('aria-expanded','true'); var dl=document.getElementById('drawerLang'); if(dl) dl.hidden = !signedIn; }
         function closeDrawer(){ drawer.classList.remove('open'); backdrop.classList.remove('open'); drawer.setAttribute('aria-hidden','true'); menuBtn.setAttribute('aria-expanded','false'); }
         menuBtn.addEventListener('click', openDrawer);
@@ -1080,6 +1096,10 @@
         document.addEventListener('keydown', function(e){ if(e.key==='Escape') closeDrawer(); });
 
         var choiceShownOnce=false;
+        var anonRundownShown=false;
+        // First-time anonymous visitors get Rose's rundown once per page
+        // session; after that, the short anonymous greeting.
+        function anonFirstMsg(){ if(anonRundownShown) return STR[currentLang].anonGreeting; anonRundownShown=true; return FIRST_TIME_RUNDOWN; }
         function showView(name){
           if(anonMode && name!=='chat' && name!=='peer'){
             if(!choiceShownOnce){ choiceShownOnce=true; showChoiceDialog(); }
@@ -1092,6 +1112,7 @@
           closeDrawer(); window.scrollTo(0,0);
           if(name==='chat'){ insideInput.focus(); }
           if(name==='journal'){ loadJournal(); }
+          if(name==='documents'){ loadDocuments(); }
           if(name==='peer' && signedIn){ loadPeerModeration(); }
           if(name==='starred'){ loadStars(); }
         }
@@ -1167,9 +1188,14 @@
           es:{voice1:'Voice 1',voice2:'Voice 2',login:'Iniciar sesión',textSms:'Texto (SMS)',smsNote:'Manda un texto a StreetChat desde cualquier teléfono que pueda mandar textos:',smsNote2:'La misma cuenta, la misma ayuda — por texto. Pueden aplicar tarifas de mensajes.',home:'← Inicio',language:'Idioma',voice:'Voz',drawerTitle:'Tu StreetChat',drawerSub:'Tu ayuda guardada, diario, metas y contactos — en un solo lugar.',askAnything:'Pregunta lo que sea',askSub:'Refugio esta noche, una ruta de autobús, comida hoy, ayuda con un formulario de beneficios — pregunta con tus propias palabras, en inglés o español. Toca Menú para tus recursos guardados, diario, metas, contactos y calendario.',commonAsk:'Lo que la gente pregunta seguido',keyNumbers:'Números clave',hearSample:'▶ Escuchar una muestra',stop:'Parar',listen:'🔊 Escuchar',send:'Enviar',voiceMode:'Modo de voz',voiceHint:'Elige la voz que lee las respuestas en voz alta — luego toca “Toca para hablar” y di tu pregunta, o toca Escuchar en cualquier respuesta.',tapTalk:'🎤 Toca para hablar',choiceTitle:'¿Chatear con una cuenta, o de forma anónima?',choiceText:'¿Quieres crear una cuenta o iniciar sesión, o seguir chateando de forma anónima?',choiceCreate:'Crear cuenta',choiceLogin:'Iniciar sesión',choiceAnon:'Seguir de forma anónima',choiceNote:'El chat anónimo no se guarda — ni diario, ni ayuda guardada. Crea una cuenta para guardarlos.',smsTermsTitle:'Mensajes de texto — los términos',smsTermsIntro:'Antes de chatear, estos son los Términos y Política de Privacidad de SMS. Solo los ves una vez para esta cuenta.',smsTermsLater:'Ahora no',smsTermsGo:'Entendido — continuar',anonGreeting:'Estás chateando de forma anónima — nada se guarda. Pregúntame sobre refugio, comida, transporte, beneficios, mascotas o cómo presentar una queja. Crea una cuenta cuando quieras para guardar tu ayuda y tu diario.',loginToUse:'Inicia sesión para usar esta función.'}
         };
         var GREETING={en:"Hey — I'm StreetChat. Ask me about shelter, food, rides, benefits, pets, or how to file a complaint. Straight answers, no judgment. Tap Menu for phone numbers, your starred resources, journal, goals, contacts and calendar.",es:"Hola — soy StreetChat. Pregúntame sobre refugio, comida, transporte, beneficios, mascotas o cómo presentar una queja. Respuestas directas, sin juicios. Toca Menú para los números de teléfono, tus recursos guardados, diario, metas, contactos y calendario."};
+        // First-time rundown — Rose's exact wording (2026-11-28). Shown
+        // only to first-time users: new accounts at registration, and
+        // anonymous visitors on their first chat open. Returning logins
+        // keep the short welcome. Do not reword.
+        var FIRST_TIME_RUNDOWN="Welcome to StreetChat.  I'm Large Language Model trained to support people experiencing homelessness.  I can find resources, help you fill out forms, help you navigate systems, store your important documents or just chat when you want real talk.  Here's what the app currently offers. \n\nAsk StreetChat: shelter, food, rides, benefits, help with forms, in English or Spanish\n•  Starred: save the resources that are useful to you\n•  Art Studio: make an image, music, or a video\n•  Journal: write it in your own words, only you can see it\n•  Important Documents: keep your important papers safe in one place, your ID, benefits letters, forms, only you can see them\n•  Goals: set a goal when you want one, I'll help you break it down and keep track\n•  Address Book: key numbers, plus your people, a caseworker, a clinic, a friend\n•  Calendar: appointments, check-ins, court dates, clinic visits\n•  Peer advice: leave feedback, suggest a resource, or review a place.\n\nYour name and personal phrase are all you need to log in on any device, and I'll have your contacts, the documents you've uploaded, your appointments and the memories you've stored safe and ready for you to pick up where you left off.  I'm not affiliated with any government agency, housing providers or service organizations and I'll never share your info outside this app. I don't judge, lecture or pretend to know what's best for you. I can't change the world or preform miracles, but I'm here to support where you're at and help you get wherever you decide to go.  Where would you like to start?";
         var SAMPLE={en:"Hey, I'm StreetChat. I can help with shelter, free Narcan, rides, and benefits in Orange County — straight answers, no judgment.",es:"Hola, soy StreetChat. Puedo ayudarte con refugio, Narcan gratis, transporte y beneficios en el Condado de Orange — respuestas directas, sin juicios."};
-        var NAV_T={en:{chat:'Ask StreetChat',starred:'Starred',studio:'Studio',journal:'Journal',goals:'Goals',contacts:'Address Book',calendar:'Calendar',peer:'Peer advice'},es:{chat:'Pregunta a StreetChat',starred:'Guardados',studio:'Estudio',journal:'Diario',goals:'Metas',contacts:'Libreta de Direcciones',calendar:'Calendario',peer:'Consejos de pares'}};
-        var HEAD_T={'#view-starred .view-head h2':['★ Starred Resources','★ Recursos Guardados'],'#view-studio .view-head h2':['Creative Studio','Estudio Creativo'],'#view-journal .view-head h2':['Journal','Diario'],'#view-goals .view-head h2':['Goals & Progress','Metas y Progreso'],'#view-contacts .view-head h2':['Address Book','Libreta de Direcciones'],'#view-calendar .view-head h2':['Calendar','Calendario']};
+        var NAV_T={en:{chat:'Ask StreetChat',starred:'Starred',studio:'Studio',journal:'Journal',documents:'Important Documents',goals:'Goals',contacts:'Address Book',calendar:'Calendar',peer:'Peer advice'},es:{chat:'Pregunta a StreetChat',starred:'Guardados',studio:'Estudio',journal:'Diario',documents:'Documentos Importantes',goals:'Metas',contacts:'Libreta de Direcciones',calendar:'Calendario',peer:'Consejos de pares'}};
+        var HEAD_T={'#view-starred .view-head h2':['★ Starred Resources','★ Recursos Guardados'],'#view-studio .view-head h2':['Creative Studio','Estudio Creativo'],'#view-journal .view-head h2':['Journal','Diario'],'#view-documents .view-head h2':['Important Documents','Documentos Importantes'],'#view-goals .view-head h2':['Goals & Progress','Metas y Progreso'],'#view-contacts .view-head h2':['Address Book','Libreta de Direcciones'],'#view-calendar .view-head h2':['Calendar','Calendario']};
         /* ===== Speech =====
            The gentle voices (Voice 1 / Voice 2) are the server's HeyGen
            Voice Turbo voices — they are NOT built into any phone. The
@@ -1412,7 +1438,7 @@
           if(choiceDlg) choiceDlg.close();
           var q=pendingQuestion; pendingQuestion=null;
           goInside(); showView('chat');
-          if(q){ ask(q); } else { addMsg(STR[currentLang].anonGreeting,'bot'); }
+          if(q){ ask(q); } else { addMsg(anonFirstMsg(),'bot'); }
         }
         function showSmsTermsGate(onAccepted){
           var body=document.getElementById('smsTermsBody');
@@ -1437,7 +1463,7 @@
         document.getElementById('choiceLogin').addEventListener('click', function(){ if(choiceDlg) choiceDlg.close(); var d=document.getElementById('loginDlg'); if(d && typeof d.showModal==='function') d.showModal(); });
         document.getElementById('choiceAnon').addEventListener('click', enterAnonymously);
         function enterChatFromLanding(q){
-          if(anonMode){ goInside(); showView('chat'); if(q){ ask(q); } else { addMsg(STR[currentLang].anonGreeting,'bot'); } return; }
+          if(anonMode){ goInside(); showView('chat'); if(q){ ask(q); } else { addMsg(anonFirstMsg(),'bot'); } return; }
           if(!signedIn){ pendingQuestion=q||null; showChoiceDialog(); return; }
           if(needsSmsTerms){
             pendingQuestion=q||null;
@@ -1545,7 +1571,7 @@
             signedIn=true; anonMode=false; needsSmsTerms=false;
             createView.hidden=true;
             goInside(); showView('chat');
-            addMsg(currentLang==='es' ? ('Hola, '+firstName+". Tu cuenta ya está creada y ya entraste — toca Menú para tus recursos guardados, Estudio Creativo, diario, metas, libreta de direcciones y calendario. ¿Qué necesitas?") : ('Welcome, '+firstName+". Your account is created and you're in — tap Menu for your starred resources, Creative Studio, journal, goals, address book and calendar. What do you need?"),'bot');
+            addMsg(FIRST_TIME_RUNDOWN,'bot');
             var qAfterCreate=pendingQuestion; pendingQuestion=null; if(qAfterCreate) ask(qAfterCreate);
           }
           var note5=document.getElementById('note5');
@@ -1685,6 +1711,43 @@
         });
         renderJournal();
 
+        /* ===== Important Documents ===== */
+        function docWhen(iso){ var d=new Date(iso); if(isNaN(d)) return ''; return d.toLocaleDateString(undefined,{month:'short', day:'numeric', year:'numeric'}); }
+        function loadDocuments(){
+          var list=document.getElementById('docList'), empty=document.getElementById('docEmpty');
+          if(!list) return;
+          fetch(API_BASE+'/api/documents', {credentials:'include'}).then(function(res){ return res.ok ? res.json() : null; }).then(function(data){
+            var files=(data && Array.isArray(data.files)) ? data.files : [];
+            list.innerHTML='';
+            if(empty) empty.hidden=files.length>0;
+            files.forEach(function(f){
+              var d=document.createElement('div'); d.className='entry';
+              var b=document.createElement('b'); b.textContent=f.filename; d.appendChild(b);
+              var p=document.createElement('p'); p.textContent=docWhen(f.createdAt)+(f.sizeBytes ? ' · '+Math.round(f.sizeBytes/1024)+' KB' : ''); d.appendChild(p);
+              var row=document.createElement('div'); row.className='row';
+              var open=document.createElement('a'); open.className='btn small'; open.textContent='Open'; open.href=API_BASE+'/api/documents/'+encodeURIComponent(f.id); open.target='_blank'; open.rel='noopener'; row.appendChild(open);
+              var del=document.createElement('button'); del.type='button'; del.className='btn ghost small'; del.textContent='Remove'; del.addEventListener('click', function(){ fetch(API_BASE+'/api/documents/'+encodeURIComponent(f.id), {method:'DELETE', credentials:'include'}).then(function(){ loadDocuments(); }); }); row.appendChild(del);
+              d.appendChild(row); list.appendChild(d);
+            });
+          }).catch(function(){ if(empty) empty.hidden=false; });
+        }
+        document.getElementById('docForm').addEventListener('submit', function(e){
+          e.preventDefault();
+          var input=document.getElementById('docInput'), note=document.getElementById('docNote');
+          var file=input && input.files && input.files[0];
+          if(!file){ if(note) note.textContent='Choose a file first.'; return; }
+          if(file.size>5*1024*1024){ if(note) note.textContent='That file is too big — documents up to 5 MB.'; return; }
+          if(note) note.textContent='Saving…';
+          var reader=new FileReader();
+          reader.onload=function(){
+            apiPost('/api/documents', {filename:file.name, mimeType:file.type||'application/octet-stream', dataUrl:reader.result}).then(function(r){
+              if(r.ok){ if(note) note.textContent='Saved.'; input.value=''; loadDocuments(); }
+              else if(note) note.textContent='Could not save it — please try again.';
+            });
+          };
+          reader.readAsDataURL(file);
+        });
+
         /* ===== Goals ===== */
         var goals=[];
 
@@ -1712,7 +1775,7 @@
           document.getElementById('overallText').textContent= goals.length? (doneSteps+' of '+totalSteps+' steps done across '+goals.length+(goals.length===1?' goal.':' goals.')) : 'Add a goal to start tracking progress.';
 
         }
-        document.getElementById('goalForm').addEventListener('submit', function(e){ e.preventDefault(); var t=document.getElementById('goalTitle').value.trim(); if(!t)return; goals.unshift({title:t, total:parseInt(document.getElementById('goalSteps').value,10)||3, done:0}); document.getElementById('goalTitle').value=''; renderGoals(); });
+        document.getElementById('goalForm').addEventListener('submit', function(e){ e.preventDefault(); var t=document.getElementById('goalTitle').value.trim(); if(!t)return; goals.unshift({title:t, total:3, done:0}); document.getElementById('goalTitle').value=''; renderGoals(); });
         renderGoals();
 
         /* ===== Address Book ===== */

@@ -23,7 +23,7 @@ import { handleIncomingSms, createTextbeeClient } from './sms.mjs';
 import { chat, normalizeAttachments } from './chat.mjs';
 import { submitPeerAdvice, listPendingPeerAdvice, reviewPeerAdvice } from './peer_advice.mjs';
 import { summarizeToJournal } from './journals.mjs';
-import { synthesizeSpeech } from './media.mjs';
+import { synthesizeSpeech, generateImage } from './media.mjs';
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB; TextBee payloads are a few hundred bytes
 const MAX_API_BODY_BYTES = 64 * 1024; // 64 KB for JSON API bodies
@@ -240,7 +240,7 @@ function journalAfterChat({ userId, transcript, names, summarizeFn = summarizeTo
  *     `summarizeToJournal` from journals.mjs); injected so tests can stub
  *     the model call in the journaling hook.
  */
-export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summarizeFn = summarizeToJournal, speakFn = synthesizeSpeech }) {
+export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summarizeFn = summarizeToJournal, speakFn = synthesizeSpeech, imageFn = generateImage }) {
   const server = http.createServer(async (req, res) => {
     try {
       // CORS: the landing page runs on a different origin than this API, so
@@ -692,6 +692,47 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
         }
         res.writeHead(200, { 'Content-Type': out.contentType, 'Content-Length': out.audio.length });
         res.end(out.audio);
+        return;
+      }
+
+      // --- Image generation: POST /api/media/image {prompt, style} ---
+      // Logged-in web users only. Makes an image with the server's OpenRouter
+      // image model (Meta Muse image) and returns it as base64 JSON (or a
+      // URL when the Pollinations fallback serves it). The Studio's image
+      // form calls this; it used to only queue prompts locally.
+      if (req.method === 'POST' && url.pathname === '/api/media/image') {
+        const session = await getWebSession(sql, req);
+        if (!session) {
+          sendJson(res, 401, { error: 'not logged in' });
+          return;
+        }
+        const parsed = await readJsonBody(req);
+        if (parsed.error) {
+          sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
+          return;
+        }
+        const body = parsed.body ?? {};
+        const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+        const style = typeof body.style === 'string' ? body.style.trim() : '';
+        if (!prompt) {
+          sendJson(res, 400, { error: 'missing prompt' });
+          return;
+        }
+        const fullPrompt = style ? style + ': ' + prompt : prompt;
+        let out;
+        try {
+          out = await imageFn({ sql, userId: session.userId, prompt: fullPrompt });
+        } catch {
+          sendJson(res, 502, { error: 'Could not make the image right now.' });
+          return;
+        }
+        if (out && out.imageBase64) {
+          sendJson(res, 200, { imageBase64: out.imageBase64, contentType: 'image/' + (out.outputFormat || 'png'), model: out.model });
+        } else if (out && out.url) {
+          sendJson(res, 200, { url: out.url, model: out.model });
+        } else {
+          sendJson(res, 502, { error: 'Could not make the image right now.' });
+        }
         return;
       }
 

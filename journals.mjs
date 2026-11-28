@@ -99,12 +99,45 @@ const PERSONAL_PROMPT = `You are StreetChat, writing in your own journal about t
 
 const GENERAL_PROMPT = `You are StreetChat, writing in your general journal — the things you learn that are true for anyone, not about one person. Read the conversation below. Did you learn anything generally true: a service detail, a process, a pattern, something about how Orange County services work? If yes, write ONE short entry, a few sentences, plain language, with NO personal details at all: no names, no phone numbers, no addresses, no case details, nothing about the person you talked with. If nothing generally true was learned, reply with exactly the single word NONE and nothing else.`;
 
+// The model's internal reasoning must never reach the journal. Same strip
+// as cleanReply() in chat.mjs (local copy to avoid a circular import).
+function stripThinkBlocks(text) {
+  let out = String(text ?? '');
+  out = out.replace(/<think>[\s\S]*?<\/think>/gi, '');
+  const closeIdx = out.search(/<\/think>/i);
+  if (closeIdx >= 0 && closeIdx < 2000) out = out.slice(closeIdx + '</think>'.length);
+  out = out.replace(/<think>[\s\S]*$/gi, '');
+  return out;
+}
+const THINK_OPENERS = [
+  /^(okay,?\s+)?(the\s+)?user\s+(is\s+asking|asked|wants?|needs?|is\s+looking|probably)\b.{0,600}?\n\n/is,
+  /^(let me think|i should|i need to|first,?\s+(the\s+)?user\b).{0,600}?\n\n/is,
+];
+function stripThinking(text) {
+  let out = String(text ?? '');
+  for (let i = 0; i < 3; i++) {
+    let stripped = out;
+    for (const re of THINK_OPENERS) {
+      const m = stripped.match(re);
+      if (m) { stripped = stripped.slice(m[0].length).trim(); break; }
+    }
+    if (stripped === out) break;
+    out = stripped;
+  }
+  return out.length >= 50 ? out : String(text ?? '');
+}
+function cleanJournalText(text) {
+  return stripThinking(stripThinkBlocks(text)).trim();
+}
+
 async function modelText(model, systemPrompt, userContent) {
   const res = await invokeWithRetries(model, [new SystemMessage(systemPrompt), new HumanMessage(userContent)]);
   const c = res.content;
-  if (typeof c === 'string') return c.trim();
-  if (Array.isArray(c)) return c.map((p) => (typeof p === 'string' ? p : p.text ?? '')).join('').trim();
-  return String(c ?? '').trim();
+  let text;
+  if (typeof c === 'string') text = c;
+  else if (Array.isArray(c)) text = c.map((p) => (typeof p === 'string' ? p : p.text ?? '')).join('');
+  else text = String(c ?? '');
+  return cleanJournalText(text);
 }
 
 /**

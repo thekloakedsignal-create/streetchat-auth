@@ -821,9 +821,9 @@
               <form class="form-stack" id="videoForm">
                 <div><label for="videoPrompt">Video idea</label><textarea id="videoPrompt" placeholder="e.g. Sunrise over an OC bus stop, a skateboard rolling past, hopeful and quiet"></textarea></div>
                 <div class="row"><div><label for="videoDur">Duration</label><select id="videoDur"><option>5 seconds</option><option>10 seconds</option></select></div><div><label for="videoRatio">Shape</label><select id="videoRatio"><option>Vertical (phone)</option><option>Square</option><option>Wide</option></select></div></div>
-                <button class="btn" type="submit">Add video to studio queue</button>
+                <button class="btn" type="submit">Make video</button>
               </form>
-              <p class="price-note" id="videoNote">Needs a fal.ai key to render. Prompts queue below at the capped rate — no surprise charges.</p>
+              <p class="price-note" id="videoNote">Made with HeyGen video-1 on OpenRouter — about 2¢ per second. Your videos stay saved below.</p>
               <ul class="queue-list" id="videoQueue"></ul>
             </div>
           </div>
@@ -1058,6 +1058,22 @@
             try{
               if(window.AbortController){ ctrl=new AbortController(); timer=window.setTimeout(function(){ try{ ctrl.abort(); }catch(e){} }, API_TIMEOUT_MS); }
               fetch(API_BASE+path, { method:'POST', headers:{'Content-Type':'application/json'}, credentials:'include', body:JSON.stringify(payload||{}), signal:(ctrl?ctrl.signal:undefined) })
+                .then(function(res){
+                  if(timer) window.clearTimeout(timer);
+                  res.json().then(function(data){ finish({reached:true, ok:res.ok, status:res.status, data:data}); }).catch(function(){ finish({reached:true, ok:res.ok, status:res.status, data:null}); });
+                })
+                .catch(function(){ if(timer) window.clearTimeout(timer); finish({reached:false, ok:false, status:0, data:null}); });
+            }catch(e){ finish({reached:false, ok:false, status:0, data:null}); }
+          });
+        }
+        function apiGet(path){
+          return new Promise(function(resolve){
+            var settled=false;
+            function finish(v){ if(!settled){ settled=true; resolve(v); } }
+            var ctrl=null, timer=null;
+            try{
+              if(window.AbortController){ ctrl=new AbortController(); timer=window.setTimeout(function(){ try{ ctrl.abort(); }catch(e){} }, API_TIMEOUT_MS); }
+              fetch(API_BASE+path, { method:'GET', credentials:'include', signal:(ctrl?ctrl.signal:undefined) })
                 .then(function(res){
                   if(timer) window.clearTimeout(timer);
                   res.json().then(function(data){ finish({reached:true, ok:res.ok, status:res.status, data:data}); }).catch(function(){ finish({reached:true, ok:res.ok, status:res.status, data:null}); });
@@ -1665,7 +1681,7 @@
           var ul=document.getElementById(listId); var li=document.createElement('li'); li.innerHTML=''; var b=document.createElement('b'); b.textContent=text; li.appendChild(b); var s=document.createElement('div'); s.style.color='var(--muted)'; s.textContent=meta; li.appendChild(s); ul.prepend(li);
         }
         document.getElementById('musicForm').addEventListener('submit', function(e){ e.preventDefault(); var p=document.getElementById('musicPrompt').value.trim(); if(!p)return; queueItem('musicQueue', p, document.getElementById('musicMood').value+' · '+document.getElementById('musicLength').value+' · Queued — needs Gemini key to render (~8¢)'); document.getElementById('musicNote').textContent='Queued. Add a Gemini API key and this will render via Lyria at about 8¢ per song.'; this.reset(); });
-        document.getElementById('videoForm').addEventListener('submit', function(e){ e.preventDefault(); var p=document.getElementById('videoPrompt').value.trim(); if(!p)return; queueItem('videoQueue', p, document.getElementById('videoDur').value+' · '+document.getElementById('videoRatio').value+' · Queued — needs fal.ai key to render (~8¢ / 5s, daily cap)'); document.getElementById('videoNote').textContent='Queued. Add a fal.ai key and this will render at the capped rate.'; this.reset(); });
+        document.getElementById('videoForm').addEventListener('submit', function(e){ e.preventDefault(); var p=document.getElementById('videoPrompt').value.trim(); if(!p)return; var dur=document.getElementById('videoDur').value; var note=document.getElementById('videoNote'); note.textContent=(currentLang==='es'?'Haciendo tu video…':'Making your video…'); apiPost('/api/media/video',{prompt:p, duration:dur}).then(function(r){ if(!(r.reached && r.ok && r.data && r.data.jobId)){ note.textContent=(currentLang==='es'?'No se pudo hacer el video ahora mismo. Inténtalo de nuevo.':'Could not make the video right now. Try again.'); return; } var jobId=r.data.jobId; var tries=0; var timer=setInterval(function(){ tries++; apiGet('/api/media/video/'+encodeURIComponent(jobId)).then(function(j){ if(!(j.reached && j.ok && j.data)){ clearInterval(timer); note.textContent=(currentLang==='es'?'No se pudo hacer el video ahora mismo. Inténtalo de nuevo.':'Could not make the video right now. Try again.'); return; } var st=j.data.status; if(st==='done' && j.data.result_url){ clearInterval(timer); var ul=document.getElementById('videoQueue'); var li=document.createElement('li'); var v=document.createElement('video'); v.src=j.data.result_url; v.controls=true; v.style.width='100%'; v.style.display='block'; li.appendChild(v); var s=document.createElement('div'); s.textContent=p; li.appendChild(s); ul.prepend(li); note.textContent=''; } else if(st==='failed'){ clearInterval(timer); note.textContent=(currentLang==='es'?'No se pudo hacer el video ahora mismo. Inténtalo de nuevo.':'Could not make the video right now. Try again.'); } else if(tries>=40){ clearInterval(timer); note.textContent=(currentLang==='es'?'Sigue en proceso — vuelve en un momento.':'Still working on it — check back in a bit.'); } }); }, 5000); }); this.reset(); });
         document.getElementById('speakBtn').addEventListener('click', function(){ speakText(SAMPLE[currentLang]); });
         document.getElementById('stopSpeakBtn').addEventListener('click', function(){ stopSpeech(); });
 

@@ -40,7 +40,7 @@
 //
 // A streaming variant (chatStream) yields reply chunks as they arrive.
 import { loadEnv } from './env.mjs';
-import { retrieveRagWithLive } from './live.mjs';
+import { retrieveRagWithLive, tavilySearch } from './live.mjs';
 import { needsRetrieval } from './gate.mjs';
 import { decide, runSaves, tabInstruction } from './orchestrator.mjs';
 import { buildChatPrompt, FALLBACK_PERSONA } from './prompt.mjs';
@@ -102,30 +102,54 @@ export async function normalizeAttachments(raw) {
 // so a bad orchestrator call never drops a resource request.
 // Returns { gate, rag, journals, decision } where rag is null when the
 // orchestrator said no retrieval (plain conversation — no RAG, no web).
-// The journal is the app's own notes (personal + general). It is only
-// worth searching when (a) the turn actually needs a search and (b) there
-// is anything in it to find. A brand-new account has no entries, so there
-// is nothing to search. And a journal failure must never kill the turn:
-// the model answers from an empty journal instead.
+// The journal feeds the prompt build — it is an input, not a gate. If
+// there is nothing in it (a brand-new account) or the lookup fails, the
+// prompt builds without it and the model answers anyway. A journal
+// failure never stops the response.
 const EMPTY_JOURNALS = { personal: [], general: [], entries: [] };
 async function safeJournalContext({ userId, queryText = null, queryEmbedding = null, envObj }) {
-  try {
-    const sql = neon(envObj.DATABASE_URL);
-    const rows = await sql.query(
-      'SELECT EXISTS(SELECT 1 FROM journal_entries WHERE user_id = $1 OR user_id IS NULL) AS has',
-      [userId ?? null],
-    );
-    if (!rows?.[0]?.has) return EMPTY_JOURNALS;
-  } catch (e) {
-    console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'journal_check_failed', error: String(e?.message ?? e).slice(0, 200) }));
-    return EMPTY_JOURNALS;
-  }
   try {
     return await getJournalContext({ userId, queryText, queryEmbedding, limit: 3, env: envObj });
   } catch (e) {
     console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'journal_context_failed', error: String(e?.message ?? e).slice(0, 200) }));
     return EMPTY_JOURNALS;
   }
+}
+
+// Nothing before the model may stop the response. If the database search
+// fails, the turn falls back to a live web search, and if that fails too,
+// the model still answers with no retrieved context.
+async function safeRetrieve({ query, topK, category, queryEmbedding, envObj, live }) {
+  try {
+    return await retrieveRagWithLive({ query, topK, category, queryEmbedding, env: envObj, live });
+  } catch (e) {
+    console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'rag_failed_web_fallback', error: String(e?.message ?? e).slice(0, 200) }));
+  }
+  let results = [];
+  try {
+    results = await tavilySearch(query, { env: envObj });
+  } catch (e) {
+    console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'web_fallback_failed', error: String(e?.message ?? e).slice(0, 200) }));
+  }
+  return {
+    query,
+    queryEmbedding: queryEmbedding ?? null,
+    chunks: [],
+    topSimilarity: 0,
+    sufficient: false,
+    confidence: 'none',
+    hotlinesMatched: [],
+    paidFallbackNote: null,
+    live: {
+      source: 'tavily',
+      searched: results.length > 0,
+      results,
+      sourceChecks: [],
+      note: results.length
+        ? `The services database could not be searched, so this turn used a live web search (Tavily) instead — ${results.length} result(s).`
+        : 'The services database could not be searched and the live web search returned nothing. Answer from what you know, and say plainly when you do not know something.',
+    },
+  };
 }
 
 async function gatherContext({ message, topK, category, userId, envObj, history = [], forceSkipRetrieval = false }) {
@@ -142,18 +166,27 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
     decision = null;
   }
   if (!decision) {
-    const gate = await needsRetrieval(message, { env: envObj });
+    // The gate decides when the orchestrator could not be reached. If
+    // the gate itself fails, the turn still goes on — search the
+    // database with the raw message and let the web fallback catch it.
+    let gate;
+    try {
+      gate = await needsRetrieval(message, { env: envObj });
+    } catch (e) {
+      console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'gate_failed', error: String(e?.message ?? e).slice(0, 200) }));
+      gate = { retrieve: true, reason: 'gate-failed', semantic: null, keyword: { matched: false, signals: [] }, queryEmbedding: null };
+    }
     if (!gate.retrieve) {
       // No search needed means no search at all — not the resource
       // database, and not the journal either.
       return { gate, rag: null, journals: EMPTY_JOURNALS, decision: null };
     }
-    const rag = await retrieveRagWithLive({
+    const rag = await safeRetrieve({
       query: message,
       topK,
       category,
       queryEmbedding: gate.queryEmbedding ?? undefined,
-      env: envObj,
+      envObj,
     });
     const journals = await safeJournalContext({ userId, queryEmbedding: rag.queryEmbedding, envObj });
     return { gate, rag, journals, decision: null };
@@ -173,11 +206,11 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
   // The orchestrator's search_query is exactly what the embedding
   // model pulls — not the whole message. The web leg runs only when
   // the orchestrator said the database is probably not enough.
-  const rag = await retrieveRagWithLive({
+  const rag = await safeRetrieve({
     query: decision.search_query || message,
     topK,
     category,
-    env: envObj,
+    envObj,
     live: decision.needs_web,
   });
   const journals = await safeJournalContext({

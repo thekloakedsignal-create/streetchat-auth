@@ -1048,7 +1048,7 @@
            strings ("not found", "internal error") and any 404/5xx are
            never shown — they read as "error not found" and help no one. */
         function friendlyAuthError(r, fallback){
-          if(!r.reached) return 'Could not reach the StreetChat server — it may still be waking up, or your connection dropped. Wait a moment and try again.';
+          if(!r.reached) return 'Could not reach the StreetChat server. Wait a moment and try again.';
           var msg=(r.data && typeof r.data.error==='string') ? r.data.error : '';
           if((r.status===400 || r.status===401) && msg && msg!=='not found' && msg!=='internal error') return msg;
           if(r.status===400 || r.status===401) return fallback;

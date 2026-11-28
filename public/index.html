@@ -156,6 +156,10 @@
       /* Starred */
       .resource-list{display:grid; gap:10px; margin-top:14px}
       .resource{display:flex; gap:12px; align-items:flex-start; border:1px solid var(--line); border-radius:0; padding:14px; background:var(--bg)}
+      .src-list{margin-top:10px; border-top:1px solid var(--line); padding-top:8px}
+      .src-row{display:flex; gap:8px; align-items:center; justify-content:space-between; font-size:.85rem; color:var(--muted); padding:3px 0}
+      .src-row span{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+      .src-row .star-btn{flex:none}
       .resource-main{flex:1; min-width:0}
       .resource-main b{font-size:1rem}
       .resource-main p{font-size:.9rem; color:var(--muted); margin:4px 0 6px}
@@ -775,12 +779,7 @@
 
         <!-- STARRED -->
         <section class="view" id="view-starred" hidden>
-          <div class="view-head"><div><h2>★ Starred Resources</h2><p class="muted">Tap the star on any resource to keep it at the top. Your starred list is what StreetChat surfaces first when you need help fast.</p></div><span class="pill" id="starredPill">4 starred</span></div>
-          <div class="row" style="margin-top:12px">
-            <button class="btn small" id="filterAll" type="button">All resources</button>
-            <button class="btn small ghost" id="filterStarred" type="button">Starred only</button>
-          </div>
-          <input class="search-input" id="resourceSearch" type="search" placeholder="Search shelter, Narcan, pets, rides…" aria-label="Search resources" />
+          <div class="view-head"><div><h2>★ Starred Resources</h2></div><span class="pill" id="starredPill">0 starred</span></div>
           <div class="resource-list" id="resourceList"></div>
         </section>
 
@@ -861,13 +860,20 @@
         <!-- CONTACTS -->
         <section class="view" id="view-contacts" hidden>
           <div class="view-head"><div><h2>Address Book</h2><p class="muted">Key OC numbers plus people you add — a caseworker, a clinic, a friend, a shelter desk. Tap a number to call.</p></div></div>
+          <h2 style="font-size:1.05rem">City Net outreach — by city</h2>
+          <ul class="help-list">
+            <li><span class="t">Anaheim</span> — <a href="tel:+17148209090">(714) 820-9090</a><span class="d">City Net outreach line. Leave a message; they call back.</span></li>
+            <li><span class="t">Santa Ana</span> — <a href="tel:+17142423706">(714) 242-3706</a><span class="d">City Net outreach line. Leave a message; they call back.</span></li>
+            <li><span class="t">Orange County</span> — <a href="tel:+17142027741">(714) 202-7741</a><span class="d">City Net outreach line. Leave a message; they call back.</span></li>
+            <li><span class="t">CalAIM services</span> — <a href="tel:+18882248102">(888) 224-8102</a><span class="d">City Net CalAIM hotline, call or text.</span></li>
+          </ul>
           <h2 style="font-size:1.05rem">Common numbers</h2>
           <ul class="help-list">
             <li><span class="t">Text StreetChat (SMS)</span> — <a href="sms:+14242673552">(424) 267-3552</a><span class="d">From any phone, no app needed.</span></li>
             <li><span class="t">OC Links</span> — <a href="tel:+18556254657">(855) 625-4657</a><span class="d">County behavioral health line, 24/7. Crisis help and treatment referrals.</span></li>
             <li><span class="t">Crisis line</span> — <a href="tel:988">988</a><span class="d">Suicide and crisis lifeline, 24/7.</span></li>
             <li><span class="t">Never Use Alone</span> — <a href="tel:+18004843731">1-800-484-3731</a><span class="d">Someone stays on the line while you use, and sends help if you stop responding.</span></li>
-            <li><span class="t">OC Bus info</span> — <a href="tel:+17146367433">(714) 636-7433</a><span class="d">Routes and times. Or text your stop number and route to <a href="sms:628246">628246</a> for the next bus.</span></li>
+            <li><span class="t">OC Bus info</span> — <a href="tel:+17146367433">(714) 636-7433</a><span class="d">Routes and times. Or text your stop number and route to <a href="sms:628246">628246</a> for the next bus.</span> <a href="https://www.octa.net/ebusbook/RoutePDFNew/SystemMap.pdf" target="_blank" rel="noopener">Bus map</a></li>
             <li><span class="t">Medi-Cal rides (Modivcare)</span> — <a href="tel:+18336487528">1-833-648-7528</a><span class="d">Free rides to medical appointments with CalOptima Medi-Cal.</span></li>
             <li><span class="t">Pet boarding — HEART Safe Haven</span> — <a href="tel:+17149939193">(714) 993-9193</a><span class="d">Free temporary boarding so you don't have to give up your pet to get shelter or treatment.</span></li>
             <li><span class="t">211 Orange County</span> — <a href="tel:211">211</a><span class="d">Local help line for food, housing, and services.</span></li>
@@ -1087,6 +1093,7 @@
           if(name==='chat'){ insideInput.focus(); }
           if(name==='journal'){ loadJournal(); }
           if(name==='peer' && signedIn){ loadPeerModeration(); }
+          if(name==='starred'){ loadStars(); }
         }
         document.querySelectorAll('#drawerNav .nav-item').forEach(function(btn){ btn.addEventListener('click', function(){ showView(btn.getAttribute('data-view')); }); });
 
@@ -1316,7 +1323,7 @@
 
         /* ===== Chat answers (unchanged knowledge) ===== */
         function addMsg(text, who){ var d=document.createElement('div'); d.className='msg '+who; d.textContent=text; if(who==='bot'){ var br=document.createElement('br'); var lb=document.createElement('button'); lb.type='button'; lb.className='listen-btn'; lb.textContent=STR[currentLang].listen; lb.setAttribute('aria-label', STR[currentLang].listen); lb.addEventListener('click', function(){ speakText(text); }); d.appendChild(br); d.appendChild(lb); } chatLog.appendChild(d); d.scrollIntoView({block:'nearest'}); return d; }
-        function finishBotMsg(d, text){ d.textContent=text; var br=document.createElement('br'); var lb=document.createElement('button'); lb.type='button'; lb.className='listen-btn'; lb.textContent=STR[currentLang].listen; lb.setAttribute('aria-label', STR[currentLang].listen); lb.addEventListener('click', function(){ speakText(text); }); d.appendChild(br); d.appendChild(lb); d.scrollIntoView({block:'nearest'}); }
+        function finishBotMsg(d, text, sources){ d.textContent=text; var br=document.createElement('br'); var lb=document.createElement('button'); lb.type='button'; lb.className='listen-btn'; lb.textContent=STR[currentLang].listen; lb.setAttribute('aria-label', STR[currentLang].listen); lb.addEventListener('click', function(){ speakText(text); }); d.appendChild(br); d.appendChild(lb); if(signedIn && Array.isArray(sources) && sources.length){ var src=document.createElement('div'); src.className='src-list'; sources.slice(0,4).forEach(function(sc){ var row=document.createElement('div'); row.className='src-row'; var t=document.createElement('span'); t.textContent=sc.title||'Source'; row.appendChild(t); var st=document.createElement('button'); st.type='button'; st.className='star-btn'; st.textContent='☆'; st.setAttribute('aria-label','Star this resource'); st.addEventListener('click', function(){ starSource(sc); st.textContent='★'; st.disabled=true; }); row.appendChild(st); src.appendChild(row); }); d.appendChild(src); } d.scrollIntoView({block:'nearest'}); }
         var chatHistory=[];
         var pendingAttachments=[];
         var attachInput=document.getElementById('attachInput');
@@ -1388,7 +1395,7 @@
             if(r.reached && r.ok && r.data && typeof r.data.reply==='string' && r.data.reply) reply=r.data.reply;
             if(reply===null) reply = currentLang==='es' ? 'Lo siento, no pude obtener una respuesta ahora mismo. Inténtalo de nuevo en un momento.' : "Sorry, I couldn't get an answer right now. Try again in a bit.";
             chatHistory.push({role:'assistant', content:reply}); if(chatHistory.length>20) chatHistory=chatHistory.slice(-20);
-            finishBotMsg(pending, reply);
+            finishBotMsg(pending, reply, (r.data && Array.isArray(r.data.sources)) ? r.data.sources : null);
           });
         }
         var TOPICS={en:[['Shelter tonight','Where can I find shelter tonight?'],['Bus & rides','How do I get a bus or a ride?'],['Mental health','I need mental health help'],['My pet','Can I keep my pet if I go to a shelter?'],['Benefits & forms','Help me with a benefits form'],['File a complaint','How do I file a complaint?'],['Food','Where can I get food today?']],es:[['Refugio esta noche','¿Dónde puedo encontrar refugio esta noche?'],['Autobús y transporte','¿Cómo consigo un autobús o transporte?'],['Salud mental','Necesito ayuda de salud mental'],['Mi mascota','¿Puedo quedarme con mi mascota si voy a un refugio?'],['Beneficios y formularios','Ayúdame con un formulario de beneficios'],['Presentar una queja','¿Cómo presento una queja?'],['Comida','¿Dónde puedo conseguir comida hoy?']]};
@@ -1584,52 +1591,41 @@
         });
 
         /* ===== Starred Resources ===== */
-        var RESOURCES=[
-          {id:'nextdistro', name:'NEXT Distro — Free Narcan by Mail', phone:'Free by mail', tel:'', desc:'Free naloxone mailed to you at no cost — no money, no prescription, no ID. Order at nextdistro.org.', tag:'FREE Narcan', starred:true},
-          {id:'recoveryroad', name:'Recovery Road — Anaheim', phone:'Free by appointment', tel:'', desc:'Free Narcan in Anaheim, by appointment. No cost.', tag:'FREE Narcan', starred:true},
-          {id:'solace', name:'Solace Foundation — Santa Ana', phone:'Sundays 10am', tel:'', desc:'Free Narcan every Sunday at 10am in Santa Ana. No cost, no questions.', tag:'FREE Narcan', starred:true},
-          {id:'caloptima-naloxone', name:'CalOptima / DHCS — Free Naloxone', phone:'(855) 625-4657', tel:'+18556254657', desc:'Free naloxone distribution through CalOptima and the state DHCS program. Call OC Links to find a free pickup near you.', tag:'FREE Narcan', starred:true},
-          {id:'oclinks', name:'OC Links', phone:'(855) 625-4657', tel:'+18556254657', desc:'County behavioral health line, 24/7. Crisis help, mobile crisis team, treatment referrals.', tag:'Mental health · Crisis', starred:true},
-          {id:'988', name:'988 Crisis Lifeline', phone:'988', tel:'988', desc:'Suicide and crisis lifeline, call or text, 24/7.', tag:'Crisis', starred:true},
-          {id:'never', name:'Never Use Alone', phone:'1-800-484-3731', tel:'+18004843731', desc:'Someone stays on the line while you use and sends help if you stop responding.', tag:'Narcan · Harm reduction', starred:true},
-          {id:'211', name:'211 Orange County', phone:'211', tel:'211', desc:'Food, housing, shelter openings and local services — the current list.', tag:'Shelter · Food', starred:true},
-          {id:'heart', name:'HEART Safe Haven — Pet Boarding', phone:'(714) 993-9193', tel:'+17149939193', desc:'Free temporary pet boarding so you don\'t have to give up your pet for shelter or treatment.', tag:'Pets', starred:false},
-          {id:'phoenix', name:'Phoenix House — Interim Sobering', phone:'(714) 953-9373', tel:'+17149539373', desc:'Safe overnight place if you\'re intoxicated in Santa Ana. After hours: (714) 752-0854. BeWell Orange is closed — don\'t head there tonight.', tag:'Sobering · Treatment', starred:false},
-          {id:'bus', name:'OC Bus Info', phone:'(714) 636-7433', tel:'+17146367433', desc:'Routes and times. $2/ride, $4.50 daily cap on Wave. Text stop + route to 628246 for next bus.', tag:'Rides', starred:false},
-          {id:'modivcare', name:'Medi-Cal Rides — Modivcare', phone:'1-833-648-7528', tel:'+18336487528', desc:'Free rides to medical appointments with CalOptima Medi-Cal.', tag:'Rides · Health', starred:false},
-          {id:'nami', name:'NAMI WarmLine', phone:'(714) 991-6412', tel:'+17149916412', desc:'Peer support from people who\'ve been there. Not a crisis line.', tag:'Mental health', starred:false},
-          {id:'testing', name:'17th Street Testing — Santa Ana', phone:'(714) 834-8787', tel:'+17148348787', desc:'Free HIV & Hep C testing.', tag:'Health · Harm reduction', starred:false},
-          {id:'samhsa', name:'SAMHSA Helpline', phone:'1-800-662-4357', tel:'+18006624357', desc:'Treatment referrals, 24/7, confidential.', tag:'Treatment', starred:false},
-          {id:'fairhousing', name:'Fair Housing Council', phone:'(714) 569-0823', tel:'+17145690823', desc:'Housing discrimination help. HUD: 1-800-669-9777.', tag:'Rights · Complaints', starred:false}
-        ];
-        var resourceFilter='all', resourceQuery='';
-        var resourceList=document.getElementById('resourceList');
-        function renderResources(){
-          var starredCount=RESOURCES.filter(function(r){return r.starred}).length;
-
-          document.getElementById('starredPill').textContent=starredCount+' starred';
-          resourceList.innerHTML='';
-          var sorted=RESOURCES.slice().sort(function(a,b){ return (b.starred?1:0)-(a.starred?1:0); });
-          var shown=0;
-          sorted.forEach(function(r){
-            if(resourceFilter==='starred' && !r.starred) return;
-            if(resourceQuery && (r.name+' '+r.desc+' '+r.tag).toLowerCase().indexOf(resourceQuery)===-1) return;
-            shown++;
+        var starredItems=[];
+        function renderStars(){
+          var list=document.getElementById('resourceList'); if(!list) return;
+          document.getElementById('starredPill').textContent=starredItems.length+' starred';
+          list.innerHTML='';
+          if(!starredItems.length){
+            var e=document.createElement('div'); e.className='empty'; e.textContent='Create a list of the resources that are useful to you';
+            list.appendChild(e); return;
+          }
+          starredItems.forEach(function(s){
             var el=document.createElement('article'); el.className='resource';
             var main=document.createElement('div'); main.className='resource-main';
-            var b=document.createElement('b'); b.textContent=r.name; main.appendChild(b);
-            var p=document.createElement('p'); p.textContent=r.desc+' · '+r.tag; main.appendChild(p);
-            var a; if(r.tel){ a=document.createElement('a'); a.href='tel:'+r.tel; a.textContent='Call '+r.phone; } else { a=document.createElement('span'); a.style.color='var(--accent-ink)'; a.style.fontWeight='700'; a.textContent=r.phone; } main.appendChild(a);
-            var star=document.createElement('button'); star.type='button'; star.className='star-btn'+(r.starred?' starred':''); star.textContent=r.starred?'★':'☆'; star.setAttribute('aria-label',(r.starred?'Unstar ':'Star ')+r.name); star.setAttribute('aria-pressed', String(r.starred));
-            star.addEventListener('click', function(){ r.starred=!r.starred; renderResources(); });
-            el.appendChild(main); el.appendChild(star); resourceList.appendChild(el);
+            var b=document.createElement('b'); b.textContent=s.note||'Saved resource'; main.appendChild(b);
+            el.appendChild(main);
+            var rm=document.createElement('button'); rm.type='button'; rm.className='star-btn starred'; rm.textContent='✕'; rm.setAttribute('aria-label','Remove from starred');
+            rm.addEventListener('click', function(){ fetch(API_BASE+'/api/stars/'+encodeURIComponent(s.id), {method:'DELETE', credentials:'include'}).then(function(){ loadStars(); }).catch(function(){ loadStars(); }); });
+            el.appendChild(rm); list.appendChild(el);
           });
-          if(!shown){ var e=document.createElement('div'); e.className='empty'; e.textContent='Nothing matches. Try a different word, or show all resources.'; resourceList.appendChild(e); }
         }
-        document.getElementById('filterAll').addEventListener('click', function(){ resourceFilter='all'; this.className='btn small'; document.getElementById('filterStarred').className='btn small ghost'; renderResources(); });
-        document.getElementById('filterStarred').addEventListener('click', function(){ resourceFilter='starred'; this.className='btn small'; document.getElementById('filterAll').className='btn small ghost'; renderResources(); });
-        document.getElementById('resourceSearch').addEventListener('input', function(){ resourceQuery=this.value.trim().toLowerCase(); renderResources(); });
-        renderResources();
+        function loadStars(){
+          if(!signedIn){ starredItems=[]; renderStars(); return; }
+          fetch(API_BASE+'/api/stars', {credentials:'include'}).then(function(res){ return res.json().catch(function(){ return null; }); }).then(function(data){
+            starredItems=(data && Array.isArray(data.stars)) ? data.stars : [];
+            renderStars();
+          }).catch(function(){ starredItems=[]; renderStars(); });
+        }
+        function starSource(source){
+          if(!signedIn) return;
+          var body={note: source.title||'Saved resource'};
+          if(source.documentId!=null) body.documentId=source.documentId;
+          if(source.chunkId!=null) body.chunkId=source.chunkId;
+          if(body.documentId==null && body.chunkId==null) return;
+          apiPost('/api/stars', body).then(function(r){ if(r.ok) loadStars(); });
+        }
+        renderStars();
 
         /* ===== Creative Studio ===== */
         document.querySelectorAll('[data-studio]').forEach(function(btn){

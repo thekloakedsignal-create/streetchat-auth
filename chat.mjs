@@ -246,6 +246,11 @@ function publicSources(chunks) {
     sourceUrl: c.sourceUrl,
     similarity: c.similarity,
     snippet: String(c.text ?? '').slice(0, 300),
+    // IDs so the page can star a source into the user's starred list
+    // (POST /api/menu/stars). Without them the Starred view has nothing
+    // to save — it must not fall back to a hardcoded list.
+    chunkId: c.chunkId ?? c.chunk_id ?? null,
+    documentId: c.documentId ?? c.document_id ?? null,
   }));
 }
 

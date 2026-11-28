@@ -22,11 +22,14 @@
 //   https://developers.heygen.com/docs/voices/heygen-voice-speech#language).
 //   If OpenRouter ever drops that field, HeyGen auto-detects the language
 //   from the text, so Spanish text still comes back Spanish.
-// - Music: Google Lyria via the Gemini API Interactions API,
-//   POST https://generativelanguage.googleapis.com/v1beta/interactions
-//   with header `Api-Revision: 2026-05-20`, key in `x-goog-api-key`.
-//   Model `lyria-3.5` = full-length song (MP3, $0.08/song).
-//   Docs: https://aistudio.google.com/docs/music-generation
+// - Music: Google Lyria 3 Pro on OpenRouter (Rose's pick — one key covers
+//   TTS + image + video + music, no separate Gemini key).
+//   POST https://openrouter.ai/api/v1/chat/completions
+//   {model: 'google/lyria-3-pro-preview', messages, modalities:
+//   ["text","audio"], audio: {format: "pcm16"}, stream: true} — audio
+//   arrives as base64 pcm16 in delta.audio.data per SSE chunk; the code
+//   wraps it in a WAV header (48kHz stereo). Full-length song, $0.08/song.
+//   Docs: https://openrouter.ai/docs/guides/overview/multimodal/audio
 // - Video: PRIMARY is HeyGen video-1 on OpenRouter (Rose's pick,
 //   2026-11-27), via the dedicated async Video API:
 //   POST https://openrouter.ai/api/v1/videos {model, prompt, duration,
@@ -105,9 +108,10 @@ export const VIDEO_DAILY_LIMIT = 2; // clips per user per day.
 export const IMAGE_DAILY_LIMIT = 10; // images per user per day, $0.01 each on the primary (max $0.10/user/day).
 
 // OpenRouter creative primaries (Rose's picks, 2026-11-27). One key —
-// OPENROUTER_API_KEY — covers TTS + image + video.
+// OPENROUTER_API_KEY — covers TTS + image + video + music.
 export const OPENROUTER_IMAGE_MODEL = 'meta/muse-image'; // $0.01/image flat.
 export const OPENROUTER_VIDEO_MODEL = 'heygen/heygen-video-1'; // $0.02/s at 480p.
+export const OPENROUTER_MUSIC_MODEL = 'google/lyria-3-pro-preview'; // $0.08/song, full-length.
 
 // HeyGen video-1 capabilities (live catalog, 2026-11-27).
 export const OPENROUTER_VIDEO_RESOLUTIONS = ['480p', '768p', '1080p', '2K'];
@@ -118,10 +122,6 @@ export const OPENROUTER_VIDEO_MAX_DURATION = 30;
 // fal.ai MiniMax H3 Max Turbo endpoint IDs.
 export const FAL_VIDEO_TEXT_ENDPOINT = 'minimax/h3-max-turbo/text-to-video';
 export const FAL_VIDEO_IMAGE_ENDPOINT = 'minimax/h3-max-turbo/image-to-video';
-
-// Lyria model: full-length song with vocals. (Lyria 3 Clip,
-// `lyria-3-clip-preview`, is the 30-second variant — not used here.)
-export const LYRIA_MODEL = 'lyria-3.5';
 
 function missingKey(varName, where) {
   return new Error(
@@ -460,40 +460,96 @@ export async function generateImage({ sql, userId, prompt, width = 1024, height 
 }
 
 // ---------------------------------------------------------------------------
-// Music — Google Lyria 3.5 via the Gemini API Interactions API.
+// Music — Google Lyria 3 Pro on OpenRouter (Rose's pick, 2026-11-28: one
+// key covers everything, no separate Gemini key). Full-length song,
 // $0.08/song. NEVER call live in tests. Cap enforced before the API call;
 // usage recorded only on success.
+// OpenRouter's audio-output contract (docs, 2026-11-28): Chat Completions
+// with modalities ["text","audio"] and stream:true; audio arrives as
+// base64 pcm16 in delta.audio.data per SSE chunk, transcript in
+// delta.audio.transcript. Lyria makes 48kHz stereo audio, so the WAV
+// header is 48000 Hz / 2 channels / 16-bit. A plain non-streaming JSON
+// completion is also accepted if the gateway returns one — the audio is
+// then in message.audio.data.
 // ---------------------------------------------------------------------------
+
+// Wrap raw 16-bit PCM in a WAV header so a plain <audio> element plays it.
+function pcm16ToWav(pcm, { sampleRate = 48000, channels = 2 } = {}) {
+  const dataLen = pcm.length;
+  const buf = Buffer.alloc(44 + dataLen);
+  buf.write('RIFF', 0);
+  buf.writeUInt32LE(36 + dataLen, 4);
+  buf.write('WAVE', 8);
+  buf.write('fmt ', 12);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20); // PCM
+  buf.writeUInt16LE(channels, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * channels * 2, 28); // byte rate
+  buf.writeUInt16LE(channels * 2, 32); // block align
+  buf.writeUInt16LE(16, 34); // bits per sample
+  buf.write('data', 36);
+  buf.writeUInt32LE(dataLen, 40);
+  pcm.copy(buf, 44);
+  return buf;
+}
 
 export async function generateSong({ sql, userId, prompt, env, fetchFn }) {
   const e = env ?? loadEnv();
-  const key = requireKey(e, 'GEMINI_API_KEY', 'Google Gemini API for Lyria music generation (key at aistudio.google.com, billing enabled)');
+  const key = requireKey(e, 'OPENROUTER_API_KEY', 'OpenRouter music generation with Lyria 3 Pro (key at openrouter.ai)');
   if (!prompt || !String(prompt).trim()) throw new Error('prompt is required.');
   await checkCap(sql, { userId, kind: 'music', limit: MUSIC_DAILY_LIMIT });
   const fetchImpl = fetchFn ?? globalThis.fetch;
-  const res = await fetchImpl('https://generativelanguage.googleapis.com/v1beta/interactions', {
+  const res = await fetchImpl('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Api-Revision': '2026-05-20',
-      'x-goog-api-key': key,
+      Authorization: `Bearer ${key}`,
     },
-    body: JSON.stringify({ model: LYRIA_MODEL, input: prompt }),
+    body: JSON.stringify({
+      model: OPENROUTER_MUSIC_MODEL,
+      messages: [{ role: 'user', content: String(prompt).trim() }],
+      modalities: ['text', 'audio'],
+      audio: { format: 'pcm16' },
+      stream: true,
+    }),
   });
   if (!res.ok) {
     const body = await readErrorText(res);
     throw new Error(`Lyria music generation failed (HTTP ${res.status}): ${body.slice(0, 300)}`);
   }
-  const data = await res.json();
-  const interaction = data.interaction ?? data;
-  const audioB64 = interaction?.output_audio?.data ?? null;
-  const lyrics = interaction?.output_text ?? null;
-  if (!audioB64) {
-    throw new Error('Lyria returned no audio (output_audio.data missing).');
+  const contentType = String(res.headers?.get?.('content-type') || '');
+  const pcmParts = [];
+  let lyrics = null;
+  if (contentType.includes('text/event-stream')) {
+    const text = await res.text();
+    for (const line of text.split('\n')) {
+      const t = line.trim();
+      if (!t.startsWith('data:')) continue;
+      const payload = t.slice(5).trim();
+      if (!payload || payload === '[DONE]') continue;
+      let chunk;
+      try { chunk = JSON.parse(payload); } catch { continue; }
+      const audio = chunk?.choices?.[0]?.delta?.audio;
+      if (audio?.data) pcmParts.push(Buffer.from(audio.data, 'base64'));
+      if (audio?.transcript) lyrics = audio.transcript;
+    }
+  } else {
+    const data = await res.json();
+    const audio = data?.choices?.[0]?.message?.audio;
+    const b64 = typeof audio === 'string' ? audio : audio?.data ?? null;
+    if (b64) pcmParts.push(Buffer.from(b64, 'base64'));
+    if (audio?.transcript) lyrics = audio.transcript;
+    if (!pcmParts.length && typeof data?.choices?.[0]?.message?.content === 'string') {
+      lyrics = data.choices[0].message.content;
+    }
   }
-  const audio = Buffer.from(audioB64, 'base64');
+  if (!pcmParts.length) {
+    throw new Error('Lyria returned no audio.');
+  }
+  const audio = pcm16ToWav(Buffer.concat(pcmParts));
   await recordUsage(sql, { userId, kind: 'music' });
-  return { audio, contentType: 'audio/mpeg', lyrics, model: LYRIA_MODEL };
+  return { audio, contentType: 'audio/wav', lyrics, model: OPENROUTER_MUSIC_MODEL };
 }
 
 // ---------------------------------------------------------------------------

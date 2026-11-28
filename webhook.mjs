@@ -23,7 +23,7 @@ import { handleIncomingSms, createTextbeeClient } from './sms.mjs';
 import { chat, normalizeAttachments } from './chat.mjs';
 import { submitPeerAdvice, listPendingPeerAdvice, reviewPeerAdvice } from './peer_advice.mjs';
 import { summarizeToJournal } from './journals.mjs';
-import { synthesizeSpeech, generateImage, generateVideo, getVideoJob } from './media.mjs';
+import { synthesizeSpeech, generateImage, generateSong, generateVideo, getVideoJob } from './media.mjs';
 import { listUserFiles, getUserFile, deleteUserFile, putUserFile } from './storage.mjs';
 import { createS3Client } from './s3client.mjs';
 
@@ -255,7 +255,7 @@ function journalAfterChat({ userId, transcript, names, summarizeFn = summarizeTo
  *     `summarizeToJournal` from journals.mjs); injected so tests can stub
  *     the model call in the journaling hook.
  */
-export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summarizeFn = summarizeToJournal, speakFn = synthesizeSpeech, imageFn = generateImage, videoFn = generateVideo, videoJobFn = getVideoJob }) {
+export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summarizeFn = summarizeToJournal, speakFn = synthesizeSpeech, imageFn = generateImage, musicFn = generateSong, videoFn = generateVideo, videoJobFn = getVideoJob }) {
   const server = http.createServer(async (req, res) => {
     try {
       // CORS: the landing page runs on a different origin than this API, so
@@ -747,6 +747,42 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           sendJson(res, 200, { url: out.url, model: out.model });
         } else {
           sendJson(res, 502, { error: 'Could not make the image right now.' });
+        }
+        return;
+      }
+
+      // --- Music generation: POST /api/media/music {prompt} ---
+      // Logged-in web users only. Makes a song with Lyria 3 Pro on
+      // OpenRouter and returns it as base64 WAV JSON. The Studio's music
+      // form calls this; it used to only queue prompts locally.
+      if (req.method === 'POST' && url.pathname === '/api/media/music') {
+        const session = await getWebSession(sql, req);
+        if (!session) {
+          sendJson(res, 401, { error: 'not logged in' });
+          return;
+        }
+        const parsed = await readJsonBody(req);
+        if (parsed.error) {
+          sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
+          return;
+        }
+        const body = parsed.body ?? {};
+        const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+        if (!prompt) {
+          sendJson(res, 400, { error: 'missing prompt' });
+          return;
+        }
+        let out;
+        try {
+          out = await musicFn({ sql, userId: session.userId, prompt });
+        } catch {
+          sendJson(res, 502, { error: 'Could not make the song right now.' });
+          return;
+        }
+        if (out && out.audio) {
+          sendJson(res, 200, { audioBase64: out.audio.toString('base64'), contentType: out.contentType || 'audio/wav', lyrics: out.lyrics ?? null, model: out.model });
+        } else {
+          sendJson(res, 502, { error: 'Could not make the song right now.' });
         }
         return;
       }

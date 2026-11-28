@@ -1,17 +1,23 @@
 // prompt.mjs — builds the chat prompt for StreetChat's model.
 //
-// buildChatPrompt() returns LangChain message objects: the system message
-// (the prompt the model was trained on, sent verbatim), the recent
-// conversation, then the current user message carrying the context (who
-// the person is, both journal channels, the RAG chunks) and the question.
+// buildChatPrompt() returns LangChain message objects — a messages array:
+// the system message (the prompt the model was trained on, sent verbatim),
+// the recent conversation (real turns, word for word), then the current
+// user message.
 //
-// The tone and worldview live in the weights from the SFT, so the system
-// message does not re-teach them. The retrieved context rides in the
-// final human message, right next to the question.
+// Rose's rule (2026-11-28, firm): the user's message goes in WORD FOR
+// WORD, first. After it, one line — "This information may help you
+// answer the question:" — followed by retrieved information only: the
+// database chunks and the journal from the RAG search, plus live web
+// results when the live leg ran. Nothing else is added to the API call.
+// No instructions, no framing, no "context" wrapper, no notes about the
+// person, no orchestrator instructions, no "no relevant information"
+// line, no labels about cost. The tone and worldview live in the weights
+// from the SFT, so the system message does not re-teach them.
 //
 // Token budget: rough estimate of ~4 characters per token. The persona
 // is never truncated; history goes first (oldest dropped), then the
-// lowest-similarity RAG chunks.
+// lowest-similarity RAG chunks. The user's own words are never truncated.
 import { SystemMessage, HumanMessage, AIMessage } from '@langchain/core/messages';
 
 export const DEFAULT_MAX_CONTEXT_TOKENS = 6000;
@@ -40,102 +46,66 @@ You are a knowledgeable housing specialist persona grounded in Housing First cli
 
 export const FALLBACK_PERSONA = `${PERSONA}\n\n${FALLBACK_VOICE}`;
 
-function renderJournal(entries, channelLabel) {
-  if (!entries || !entries.length) return null;
-  const lines = entries.map((e) => `- (${e.entryType ?? 'note'}, ${String(e.createdAt ?? '').slice(0, 10) || 'undated'}) ${e.entryText}`);
-  return `${channelLabel}:\n${lines.join('\n')}`;
+function renderJournal(personal, general) {
+  const lines = [];
+  for (const e of personal ?? []) {
+    lines.push(`- (${e.entryType ?? 'note'}, ${String(e.createdAt ?? '').slice(0, 10) || 'undated'}) ${e.entryText}`);
+  }
+  for (const e of general ?? []) {
+    lines.push(`- (${e.entryType ?? 'note'}, ${String(e.createdAt ?? '').slice(0, 10) || 'undated'}) ${e.entryText}`);
+  }
+  if (!lines.length) return null;
+  return `Journal:\n${lines.join('\n')}`;
 }
 
 function renderLive(live) {
-  if (!live) return null;
-  const parts = [];
-  if (live.searched && live.results?.length) {
-    const lines = live.results.map(
-      (r, i) => `[LIVE ${i + 1}] ${r.title ?? 'Untitled'} — ${r.url ?? 'no URL'}\n${r.content ?? ''}`,
-    );
-    // The orchestrator hands the information to the model and the model
-    // responds. No disclaimer on it — a live web search is current.
-    parts.push(lines.join('\n\n'));
-  }
-  if (live.sourceChecks?.length) {
-    const lines = live.sourceChecks.map((c) => {
-      if (!c.fetched) return `- ${c.url}: could NOT be re-fetched live (${c.reason}). Treat the database copy as unverified.`;
-      if (c.kind === 'pdf') return `- ${c.url}: fetched live (PDF). Text not re-checked; the database copy may be stale.`;
-      return `- ${c.url}: re-fetched live; ${
-        c.dbChunkStillPresent === null
-          ? 'could not compare text'
-          : c.dbChunkStillPresent
-            ? 'the database text is STILL PRESENT on the live page'
-            : 'the database text is NOT FOUND on the live page — the page may have changed'
-      }.`;
-    });
-    parts.push(`Live freshness check of the database sources:\n${lines.join('\n')}`);
-  }
-  if (live.note && live.source === 'refetch') parts.push(live.note);
-  if (!parts.length) return null;
-  return parts.join('\n\n');
+  if (!live?.searched || !live.results?.length) return null;
+  const lines = live.results.map(
+    (r) => `${r.title ?? 'Untitled'} — ${r.url ?? 'no URL'}\n${r.content ?? ''}`,
+  );
+  return lines.join('\n\n');
 }
 
-function renderRag(chunks, confidence = 'strong') {
-  if (!chunks || !chunks.length || confidence === 'none') {
-    return 'No relevant information was found in the Orange County services database for this question. Say so plainly instead of guessing.';
-  }
-  const lines = chunks.map((c, i) => {
-    // Paid options are labeled in the sources so the model never
-    // presents a private-pay facility as if someone on the streets
-    // can use it. (Paid chunks only reach here via the paid fallback
-    // — no free option found — or the explicit streetContext override.)
-    const costLabel =
-      c.costTier === 'paid' || c.costTier === 'private-pay'
-        ? ' — PAID, costs money'
-        : c.paidFallback
-          ? ' — PAID (no free option found)'
-          : '';
-    const src = `[${i + 1}] ${c.title ?? 'Untitled'} (${c.category ?? 'general'})${costLabel} — ${c.sourceUrl ?? 'no source URL'}`;
+function renderRag(chunks) {
+  if (!chunks || !chunks.length) return null;
+  const lines = chunks.map((c) => {
+    const src = `${c.title ?? 'Untitled'} (${c.category ?? 'general'}) — ${c.sourceUrl ?? 'no source URL'}`;
     return `${src}\n${c.text}`;
   });
-  const weakNote =
-    confidence === 'weak'
-      ? '\nNOTE: the database match for this question is WEAK — the material below is the closest available, but it may not fully answer the question. Say what you found, hedge plainly, and offer a number to call to confirm rather than stating uncertain details as fact.'
-      : '';
-  return `From the Orange County services database (use only what is here; do not mention source numbers to the person — just answer):${weakNote}\n\n${lines.join('\n\n')}`;
+  return lines.join('\n\n');
 }
 
 /**
- * Build the LangChain messages for one chat turn.
+ * Build the LangChain messages for one chat turn — a messages array:
+ * system (the trained-on prompt, verbatim), history (real turns, word
+ * for word), then the current user message.
+ *
+ * The final user message is the user's own words, word for word, first.
+ * After them, one line — "This information may help you answer the
+ * question:" — followed by retrieved information only: the database
+ * chunks, live web results when the live leg ran, and the journal.
+ * Nothing else is added.
  *
  * @param {object} opts
- * @param {object} [opts.user] - { displayName, username } — who we're talking to
  * @param {Array} [opts.journalUser] - personal journal entries [{ entryText, entryType, createdAt }]
  * @param {Array} [opts.journalGeneral] - general journal entries (same shape)
  * @param {Array} [opts.ragChunks] - RAG chunks [{ title, category, sourceUrl, text, similarity }]
  * @param {Array} [opts.history] - prior turns [{ role: 'user'|'assistant', content }]
- * @param {object} [opts.userFacts] - small facts to remember, e.g. { displayName, notes: [...] }
- * @param {string} [opts.message] - the current user message
- * @param {string} [opts.ragConfidence='strong'] - 'strong' | 'weak' | 'none' from retrieveRag()
- * @param {string} [opts.paidFallbackNote] - plain note from retrieveRag()
- *   when no free option was found and paid chunks are included; it goes
- *   into the context so the model says so plainly.
- * @param {object} [opts.live] - retrieveLive() result ({ source, searched,
- *   results, sourceChecks, note }) — rendered as a [LIVE] section after
- *   the [DB] RAG render. Null when the live leg did not run.
+ * @param {string} [opts.message] - the current user message, sent word for word
+ * @param {object} [opts.live] - retrieveLive() result ({ searched, results }) — rendered
+ *   after the database chunks. Null when the live leg did not run.
  * @param {boolean} [opts.retrievalSkipped=false] - the gate decided this
- *   message is plain conversation: no RAG render at all (not even the
- *   "no relevant information" line — nobody asked a question). The model
- *   just talks, with journals + history.
- * @param {number} [opts.maxContextTokens=6000] - token budget for system + context + history
+ *   message is plain conversation: no database render. The model just
+ *   talks, with journals + history.
+ * @param {number} [opts.maxContextTokens=6000] - token budget for system + user message + history
  * @returns {import('@langchain/core/messages').BaseMessage[]} LangChain messages
  */
 export function buildChatPrompt({
-  user = null,
   journalUser = [],
   journalGeneral = [],
   ragChunks = [],
   history = [],
-  userFacts = null,
   message = null,
-  ragConfidence = 'strong',
-  paidFallbackNote = null,
   live = null,
   retrievalSkipped = false,
   maxContextTokens = DEFAULT_MAX_CONTEXT_TOKENS,
@@ -144,75 +114,49 @@ export function buildChatPrompt({
   // fallback model passes FALLBACK_PERSONA here (Rose's exemplar text,
   // verbatim) because it was never trained on PERSONA.
   systemPrompt = PERSONA,
-  // A short instruction from the orchestrator (Ernie) for this turn:
-  // ask about saving something to a tab, confirm a save, or point to
-  // Art Studio for a creative request. Rides in the context, before
-  // the RAG render, so chunk-dropping never drops it.
-  orchestratorNote = null,
 } = {}) {
-  const name = user?.displayName ?? userFacts?.displayName ?? null;
+  const question = message !== null && message !== undefined ? String(message) : '';
 
-  const contextParts = [];
-  if (name) contextParts.push(`You are talking to ${name}.`);
-  if (userFacts?.notes?.length) {
-    contextParts.push(`What you know about ${name ?? 'this person'}:\n${userFacts.notes.map((n) => `- ${n}`).join('\n')}`);
-  }
-  const personal = renderJournal(journalUser, 'FROM MY JOURNAL — ABOUT THIS PERSON (things I remember about them, in my own words)');
-  if (personal) contextParts.push(personal);
-  const general = renderJournal(journalGeneral, 'FROM MY JOURNAL — WHAT I HAVE LEARNED IN GENERAL (no personal details here, only things that are generally true)');
-  if (general) contextParts.push(general);
-  // The paid-fallback note goes BEFORE the RAG block: the truncation
-  // logic below assumes the last context part is the RAG render.
-  if (paidFallbackNote) contextParts.push(paidFallbackNote);
-  if (orchestratorNote) contextParts.push(`From the orchestrator (backend, not the person): ${orchestratorNote}`);
-  // The live section goes before the RAG render for the same reason —
-  // the RAG render stays last so chunk-dropping can rebuild it.
-  const livePart = renderLive(live);
-  if (livePart) contextParts.push(livePart);
+  // Retrieved information only. The database render is rebuilt when the
+  // budget forces chunk-dropping; everything else stands.
+  let chunks = [...(ragChunks ?? [])];
+  const liveText = renderLive(live);
+  const journalText = renderJournal(journalUser, journalGeneral);
   // Attached files the person sent with this message. Text files (and
-  // PDFs, already extracted to text) ride in the context so the model
-  // reads them; images ride as vision parts on the final human message
-  // (below), not as text.
+  // PDFs, already extracted to text) ride with the helper info — they
+  // are the person's own material, sent with this message. Images ride
+  // as vision parts on the final human message (below), not as text.
   const textAtts = (attachments ?? [])
     .filter((a) => a && a.kind === 'text' && typeof a.text === 'string' && a.text.trim())
     .slice(0, 2);
-  for (const t of textAtts) {
-    contextParts.push(`FROM AN ATTACHED FILE (${t.name || 'document'}):\n${String(t.text).slice(0, 12000)}`);
+  const fileText = textAtts.map((t) => `${t.name || 'Attached file'}:\n${String(t.text).slice(0, 12000)}`).join('\n\n') || null;
+
+  function buildUserContent(rag) {
+    const parts = [];
+    if (rag) parts.push(rag);
+    if (liveText) parts.push(liveText);
+    if (journalText) parts.push(journalText);
+    if (fileText) parts.push(fileText);
+    if (!parts.length) return question;
+    return `${question}\n\nThis information may help you answer the question:\n\n${parts.join('\n\n')}`;
   }
-  // Skipped retrieval (plain conversation): no RAG render at all — not
-  // even the "no relevant information" line, because nobody asked.
-  if (!retrievalSkipped) contextParts.push(renderRag(ragChunks, ragConfidence));
 
-  const question = message !== null && message !== undefined ? String(message) : '';
-  const contextText =
-    `Context for this question — from the services database and my journal. Use only what is here:\n\n${contextParts.join('\n\n')}` +
-    (question.trim() ? `\n\nQuestion: ${question}` : '');
-
-  // Budget: system + context + history. History is truncated oldest-first;
-  // if the context alone is over budget, the lowest-similarity RAG chunks
-  // are dropped (the persona is never truncated).
-  let chunks = [...(ragChunks ?? [])];
-  let systemTokens = estimateTokens(PERSONA);
-  let contextTokens = estimateTokens(contextText);
-  while (systemTokens + contextTokens > maxContextTokens && chunks.length > 1) {
+  // Budget: system + user message + history. History is truncated
+  // oldest-first; if the user message alone is over budget, the
+  // lowest-similarity RAG chunks are dropped (the persona is never
+  // truncated, and the user's own words are never truncated).
+  let ragText = retrievalSkipped ? null : renderRag(chunks);
+  let systemTokens = estimateTokens(systemPrompt);
+  let userTokens = estimateTokens(buildUserContent(ragText));
+  while (systemTokens + userTokens > maxContextTokens && chunks.length > 1 && !retrievalSkipped) {
     chunks = chunks.slice(0, -1);
-    const rebuilt = contextParts.slice(0, -1).concat([renderRag(chunks, ragConfidence)]).join('\n\n');
-    contextTokens = estimateTokens(
-      `Context for this question — from the services database and my journal. Use only what is here:\n\n${rebuilt}` +
-        (question.trim() ? `\n\nQuestion: ${question}` : ''),
-    );
+    ragText = renderRag(chunks);
+    userTokens = estimateTokens(buildUserContent(ragText));
   }
-  // Rebuild the context text after any chunk drop. When retrieval was
-  // skipped there is no RAG render to rebuild — the parts stand as-is.
-  const finalContextParts = retrievalSkipped
-    ? contextParts
-    : contextParts.slice(0, -1).concat([renderRag(chunks, ragConfidence)]);
-  const finalContextText =
-    `Context for this question — from the services database and my journal. Use only what is here:\n\n${finalContextParts.join('\n\n')}` +
-    (question.trim() ? `\n\nQuestion: ${question}` : '');
+  const finalContent = buildUserContent(ragText);
 
   const historyMessages = [];
-  let used = systemTokens + estimateTokens(finalContextText);
+  let used = systemTokens + userTokens;
   const turns = [...(history ?? [])].reverse();
   const kept = [];
   for (const t of turns) {
@@ -231,14 +175,14 @@ export function buildChatPrompt({
   const imageAtts = (attachments ?? [])
     .filter((a) => a && a.kind === 'image' && typeof a.dataUrl === 'string' && a.dataUrl.startsWith('data:image/'))
     .slice(0, 3);
-  if (finalContextText.trim() !== '' || imageAtts.length) {
+  if (finalContent.trim() !== '' || imageAtts.length) {
     if (imageAtts.length) {
       const content = [];
-      if (finalContextText.trim() !== '') content.push({ type: 'text', text: finalContextText });
+      if (finalContent.trim() !== '') content.push({ type: 'text', text: finalContent });
       for (const img of imageAtts) content.push({ type: 'image_url', image_url: { url: img.dataUrl } });
       messages.push(new HumanMessage({ content }));
     } else {
-      messages.push(new HumanMessage(finalContextText));
+      messages.push(new HumanMessage(finalContent));
     }
   }
   return messages;

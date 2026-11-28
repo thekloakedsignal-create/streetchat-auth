@@ -42,7 +42,7 @@
 import { loadEnv } from './env.mjs';
 import { retrieveRagWithLive, tavilySearch } from './live.mjs';
 import { needsRetrieval } from './gate.mjs';
-import { decide, runSaves, tabInstruction } from './orchestrator.mjs';
+import { decide, runSaves } from './orchestrator.mjs';
 import { buildChatPrompt, FALLBACK_PERSONA } from './prompt.mjs';
 import { getJournalContext } from './journals.mjs';
 import { getFeatherlessModel, getFallbackModel, fallbackAvailable, invokeWithRetries } from './model.mjs';
@@ -221,21 +221,16 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
   return { gate, rag, journals, decision };
 }
 
-function promptFor({ user, journals, rag, history, userFacts, message, gate, attachments = [], systemPrompt = undefined, orchestratorNote = null }) {
+function promptFor({ journals, rag, history, message, gate, attachments = [], systemPrompt = undefined }) {
   return buildChatPrompt({
-    user,
     journalUser: journals.personal,
     journalGeneral: journals.general,
     ragChunks: rag ? rag.chunks : [],
     history,
-    userFacts,
     message,
-    ragConfidence: rag ? rag.confidence : 'none',
-    paidFallbackNote: rag ? rag.paidFallbackNote : null,
     live: rag ? rag.live : null,
     retrievalSkipped: !gate.retrieve,
     attachments,
-    orchestratorNote,
     ...(systemPrompt ? { systemPrompt } : {}),
   });
 }
@@ -411,14 +406,13 @@ export function verifyPhoneNumbers(reply, chunks) {
  * @param {Array} [opts.history] - prior turns [{ role: 'user'|'assistant', content }]
  * @param {number} [opts.topK=8] - RAG chunks to retrieve
  * @param {string} [opts.category] - per-category RAG filter
- * @param {object} [opts.userFacts] - small facts for the prompt, e.g. { notes: [...] }
  * @param {object} [opts.env] - env overrides (defaults to loadEnv())
  * @returns {Promise<{reply, sources, journalUsed, sufficient, topSimilarity, user,
  *   retrieved, gate, live}>} — retrieved=false when the gate skipped
  *   retrieval (plain conversation); gate carries the reason + scores;
  *   live carries the Tavily/re-fetch summary when retrieval ran.
  */
-export async function chat({ userId = null, message, history = [], topK = 8, category = null, userFacts = null, env = null, attachments = [] } = {}) {
+export async function chat({ userId = null, message, history = [], topK = 8, category = null, env = null, attachments = [] } = {}) {
   // attachments: already-normalized by normalizeAttachments() (the
   // webhook does that); anything not in that shape is dropped here.
   const atts = (Array.isArray(attachments) ? attachments : []).filter(
@@ -456,15 +450,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
       console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_saves_failed', error: String(e?.message ?? e).slice(0, 200) }));
     }
   }
-  const notes = [];
-  const tabNote = decision ? tabInstruction(decision) : null;
-  if (tabNote) notes.push(tabNote);
-  if (decision?.creative_type) {
-    notes.push(`The person wants to make a ${decision.creative_type}${decision.creative_prompt ? `: ${decision.creative_prompt}` : ''}. Tell them they can make it in Art Studio from the menu.`);
-  }
-  const orchestratorNote = notes.length ? notes.join(' ') : null;
-
-  const messages = promptFor({ user, journals, rag, history, userFacts, message: effectiveMessage, gate, attachments: atts, orchestratorNote });
+  const messages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts });
 
   // Featherless first, always. Only after three failed Featherless
   // responses does the live OpenRouter fallback model answer — a real
@@ -480,7 +466,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
   } catch (err) {
     if (!fallbackAvailable(envObj)) throw err;
     const fallbackModel = getFallbackModel(envObj);
-    activeMessages = promptFor({ user, journals, rag, history, userFacts, message: effectiveMessage, gate, attachments: atts, systemPrompt: FALLBACK_PERSONA, orchestratorNote });
+    activeMessages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts, systemPrompt: FALLBACK_PERSONA });
     res = await invokeWithRetries(fallbackModel, activeMessages, { maxAttempts: 2 });
     usedFallback = true;
   }
@@ -555,20 +541,14 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
  * Same retrieval + prompt as chat(); the returned value is an async generator.
  * Usage: for await (const piece of chatStream({...})) process.stdout.write(piece);
  */
-export async function* chatStream({ userId = null, message, history = [], topK = 8, category = null, userFacts = null, env = null } = {}) {
+export async function* chatStream({ userId = null, message, history = [], topK = 8, category = null, env = null } = {}) {
   if (!message || !String(message).trim()) throw new Error('chatStream: message is required.');
   const envObj = getEnv(env);
   const model = getFeatherlessModel(envObj);
 
-  let user = null;
-  if (userId) {
-    const sql = neon(envObj.DATABASE_URL);
-    user = await getUserById(sql, userId);
-  }
+  const { gate, rag, journals } = await gatherContext({ message, topK, category, userId, envObj, history });
 
-  const { gate, rag, journals, decision } = await gatherContext({ message, topK, category, userId, envObj, history });
-
-  const messages = promptFor({ user, journals, rag, history, userFacts, message, gate, orchestratorNote: decision ? tabInstruction(decision) : null });
+  const messages = promptFor({ journals, rag, history, message, gate });
 
   const stream = await model.stream(messages);
   for await (const chunk of stream) {

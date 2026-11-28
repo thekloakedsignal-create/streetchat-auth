@@ -39,11 +39,11 @@
       }
       @media (prefers-color-scheme: dark) {
         :root {
-          --bg: #000000; --surface: #0d0d10; --surface2: #17171d; --ink: #f4f4f6; --muted: #b3b3c0; --line: #3d3d49; --accent-ink: #e040fb; --bubble-bot: #1d0a26; --bubble-user: #c400e8; --bubble-user-ink: #ffffff; --drawer-bg: #050506; --drawer-ink: #f4f4f6;
+          --bg: #000000; --surface: #0d0d10; --surface2: #17171d; --ink: #f4f4f6; --muted: #b3b3c0; --line: #3d3d49; --accent-ink: #e040fb; --bubble-bot: #1d0a26; --bubble-user: #26262c; --bubble-user-ink: #ffffff; --drawer-bg: #050506; --drawer-ink: #f4f4f6;
         }
       }
       :root[data-theme="light"] { --bg:#ffffff; --surface:#f6f6f8; --surface2:#eeeeF2; --ink:#17171c; --muted:#55555f; --line:#d9d9e0; --accent-ink:#8f00a8; --bubble-bot:#f0e6f7; --bubble-user:#17171c; --bubble-user-ink:#ffffff; --drawer-bg:#ffffff; --drawer-ink:#17171c; }
-      :root[data-theme="dark"] { --bg:#000000; --surface:#0d0d10; --surface2:#17171d; --ink:#f4f4f6; --muted:#b3b3c0; --line:#3d3d49; --accent-ink:#e040fb; --bubble-bot:#1d0a26; --bubble-user:#c400e8; --bubble-user-ink:#ffffff; --drawer-bg:#050506; --drawer-ink:#f4f4f6; }
+      :root[data-theme="dark"] { --bg:#000000; --surface:#0d0d10; --surface2:#17171d; --ink:#f4f4f6; --muted:#b3b3c0; --line:#3d3d49; --accent-ink:#e040fb; --bubble-bot:#1d0a26; --bubble-user:#26262c; --bubble-user-ink:#ffffff; --drawer-bg:#050506; --drawer-ink:#f4f4f6; }
 
       * { box-sizing: border-box; }
       html, body { margin:0; padding:0; }
@@ -126,11 +126,11 @@
       .chip[aria-pressed="true"]{background:var(--magenta); color:#fff}
       .chat-log{display:flex; flex-direction:column; gap:10px; margin-top:8px}
       .msg{max-width:88%; padding:10px 13px; border-radius:0; line-height:1.5; font-size:.98rem; white-space:pre-wrap; overflow-wrap:anywhere}
-      .msg.bot{background:var(--bubble-bot); align-self:flex-start; border-bottom-left-radius:0}
+      .msg.bot{background:transparent; align-self:flex-start; border:0; padding:10px 0}
       .msg.user{background:var(--bubble-user); color:var(--bubble-user-ink); align-self:flex-end; border-bottom-right-radius:0}
       .in-ask{display:flex; gap:8px; margin-top:16px; border:1.5px solid var(--line); border-radius:0; padding:8px; background:var(--surface); position:sticky; bottom:calc(8px + env(safe-area-inset-bottom)); box-shadow:0 -4px 18px rgba(0,0,0,.10); z-index:2}
-      .in-ask textarea{flex:1; border:0; background:transparent; color:var(--ink); font:inherit; font-size:1rem; resize:none; min-height:44px; max-height:120px; outline:none; padding:8px 6px}
-      .in-ask button{align-self:flex-end; background:var(--magenta); color:#fff; border:0; border-radius:0; padding:10px 16px; font-size:.95rem; cursor:pointer; min-height:44px}
+      .in-ask textarea{flex:1; border:0; background:transparent; color:var(--ink); font:inherit; font-size:1rem; resize:none; min-height:120px; max-height:240px; outline:none; padding:8px 6px}
+      .in-ask button{align-self:flex-end; background:var(--surface2); color:var(--ink); border:1.5px solid var(--line); border-radius:0; padding:10px 16px; font-size:.95rem; cursor:pointer; min-height:44px}
       .help-list{list-style:none; margin:8px 0 0; padding:0}
       .help-list li{border-top:1px solid var(--line); padding:12px 2px; line-height:1.5}
       .help-list li:first-child{border-top:0}
@@ -248,12 +248,11 @@
       .pref-bar{display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--line); background:var(--surface)}
       .pref-bar .pref-label{font-size:.78rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--muted)}
       .pref-label{font-size:.78rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--muted)}
-      .listen-btn{margin-top:8px; background:transparent; border:1px solid var(--magenta); color:var(--accent-ink); border-radius:0; padding:7px 12px; font-size:.85rem; font-weight:700; cursor:pointer; min-height:36px}
 
       /* Simple chat + voice mode (mic opens the panel; nothing voice-related sits on the chat screen otherwise) */
       #view-chat{display:flex; flex-direction:column; min-height:calc(100dvh - 130px)}
       #view-chat .chat-log{flex:1}
-      .in-ask .mic-btn{align-self:flex-end; background:transparent; border:2px solid var(--magenta); color:var(--accent-ink); padding:0; width:48px; height:48px; min-height:48px; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; cursor:pointer}
+      .in-ask .mic-btn{align-self:flex-end; background:transparent; border:1.5px solid var(--line); color:var(--ink); padding:0; width:48px; height:48px; min-height:48px; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; cursor:pointer}
       .in-ask .mic-btn svg{width:24px; height:24px; display:block}
       .in-ask .mic-btn.active{background:var(--magenta); color:#fff}
       .in-ask .mic-btn.listening{background:var(--magenta); color:#fff}
@@ -263,7 +262,7 @@
       /* Theme button: icon only, small square — the wide label overflowed the bar. */
       .bar-btn.theme-btn{padding:9px 0; width:44px; min-width:44px; text-align:center; font-size:1.05rem}
       /* Upload button beside the mic, same square shape. */
-      .in-ask .attach-btn{align-self:flex-end; background:transparent; border:2px solid var(--magenta); color:var(--accent-ink); padding:0; width:48px; height:48px; min-height:48px; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; cursor:pointer; font-size:1.25rem}
+      .in-ask .attach-btn{align-self:flex-end; background:transparent; border:1.5px solid var(--line); color:var(--ink); padding:0; width:48px; height:48px; min-height:48px; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; cursor:pointer; font-size:1.25rem}
       .attach-row:not([hidden]){display:flex; flex-wrap:wrap; gap:6px; margin-top:10px}
       .attach-chip{display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); background:var(--surface); color:var(--ink); padding:6px 8px; font-size:.85rem; max-width:100%}
       .attach-chip span{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:180px}
@@ -296,12 +295,10 @@
       .land-btn { font-family:'Playfair Display',Georgia,serif; }
       .in-title { font-family:'Playfair Display',Georgia,serif; font-size:1.3rem; letter-spacing:0; }
       .in-main h2, .view-head h2, dialog h2 { font-family:'Playfair Display',Georgia,serif; text-transform:uppercase; letter-spacing:.04em; font-weight:400; }
-      .btn, .chip, .seg button, .tabs button, .bar-btn, .listen-btn, .dlg-actions button { font-family:'Playfair Display',Georgia,serif; font-weight:600; }
+      .btn, .chip, .seg button, .tabs button, .bar-btn, .dlg-actions button { font-family:'Playfair Display',Georgia,serif; font-weight:600; }
       .nav-text b, .drawer-head h3, .card h3, .resource-main b, .goal-top b, .contact-main b { font-family:'Playfair Display',Georgia,serif; font-weight:700; }
-      .menu-btn { background:var(--magenta); color:#fff; border-color:var(--magenta); }
+      .menu-btn { background:var(--ink); color:var(--bg); border-color:var(--ink); }
       @media (max-width:480px){ .in-bar{gap:6px; padding:10px} .in-title{font-size:1.05rem} .bar-btn{padding:9px 9px} }
-      .msg.bot { border:2px solid var(--magenta); }
-      .in-ask { border:2px solid var(--magenta); }
       .avatar { object-fit:cover; padding:0; background:#000; }
       .chat-art { width:100%; height:128px; object-fit:cover; object-position:50% 16%; display:block; border:3px solid var(--magenta); margin:2px 0 16px; background:#000; }
       .chip { border-width:2px; }
@@ -1374,8 +1371,8 @@
         });
 
         /* ===== Chat answers (unchanged knowledge) ===== */
-        function addMsg(text, who){ var d=document.createElement('div'); d.className='msg '+who; d.textContent=text; if(who==='bot'){ var br=document.createElement('br'); var lb=document.createElement('button'); lb.type='button'; lb.className='listen-btn'; lb.textContent=STR[currentLang].listen; lb.setAttribute('aria-label', STR[currentLang].listen); lb.addEventListener('click', function(){ speakText(text); }); d.appendChild(br); d.appendChild(lb); } chatLog.appendChild(d); d.scrollIntoView({block:'nearest'}); return d; }
-        function finishBotMsg(d, text, sources){ d.textContent=text; var br=document.createElement('br'); var lb=document.createElement('button'); lb.type='button'; lb.className='listen-btn'; lb.textContent=STR[currentLang].listen; lb.setAttribute('aria-label', STR[currentLang].listen); lb.addEventListener('click', function(){ speakText(text); }); d.appendChild(br); d.appendChild(lb); if(signedIn && Array.isArray(sources) && sources.length){ var src=document.createElement('div'); src.className='src-list'; sources.slice(0,4).forEach(function(sc){ var row=document.createElement('div'); row.className='src-row'; var t=document.createElement('span'); t.textContent=sc.title||'Source'; row.appendChild(t); var st=document.createElement('button'); st.type='button'; st.className='star-btn'; st.textContent='☆'; st.setAttribute('aria-label','Star this resource'); st.addEventListener('click', function(){ starSource(sc); st.textContent='★'; st.disabled=true; }); row.appendChild(st); src.appendChild(row); }); d.appendChild(src); } d.scrollIntoView({block:'nearest'}); }
+        function addMsg(text, who){ var d=document.createElement('div'); d.className='msg '+who; d.textContent=text; chatLog.appendChild(d); d.scrollIntoView({block:'nearest'}); return d; }
+        function finishBotMsg(d, text, sources){ d.textContent=text; if(signedIn && Array.isArray(sources) && sources.length){ var src=document.createElement('div'); src.className='src-list'; sources.slice(0,4).forEach(function(sc){ var row=document.createElement('div'); row.className='src-row'; var t=document.createElement('span'); t.textContent=sc.title||'Source'; row.appendChild(t); var st=document.createElement('button'); st.type='button'; st.className='star-btn'; st.textContent='☆'; st.setAttribute('aria-label','Star this resource'); st.addEventListener('click', function(){ starSource(sc); st.textContent='★'; st.disabled=true; }); row.appendChild(st); src.appendChild(row); }); d.appendChild(src); } d.scrollIntoView({block:'nearest'}); }
         var chatHistory=[];
         var pendingAttachments=[];
         var attachInput=document.getElementById('attachInput');

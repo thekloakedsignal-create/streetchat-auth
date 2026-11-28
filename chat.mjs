@@ -102,9 +102,35 @@ export async function normalizeAttachments(raw) {
 // so a bad orchestrator call never drops a resource request.
 // Returns { gate, rag, journals, decision } where rag is null when the
 // orchestrator said no retrieval (plain conversation — no RAG, no web).
+// The journal is the app's own notes (personal + general). It is only
+// worth searching when (a) the turn actually needs a search and (b) there
+// is anything in it to find. A brand-new account has no entries, so there
+// is nothing to search. And a journal failure must never kill the turn:
+// the model answers from an empty journal instead.
+const EMPTY_JOURNALS = { personal: [], general: [], entries: [] };
+async function safeJournalContext({ userId, queryText = null, queryEmbedding = null, envObj }) {
+  try {
+    const sql = neon(envObj.DATABASE_URL);
+    const rows = await sql.query(
+      'SELECT EXISTS(SELECT 1 FROM journal_entries WHERE user_id = $1 OR user_id IS NULL) AS has',
+      [userId ?? null],
+    );
+    if (!rows?.[0]?.has) return EMPTY_JOURNALS;
+  } catch (e) {
+    console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'journal_check_failed', error: String(e?.message ?? e).slice(0, 200) }));
+    return EMPTY_JOURNALS;
+  }
+  try {
+    return await getJournalContext({ userId, queryText, queryEmbedding, limit: 3, env: envObj });
+  } catch (e) {
+    console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'journal_context_failed', error: String(e?.message ?? e).slice(0, 200) }));
+    return EMPTY_JOURNALS;
+  }
+}
+
 async function gatherContext({ message, topK, category, userId, envObj, history = [], forceSkipRetrieval = false }) {
   if (forceSkipRetrieval) {
-    const journals = await getJournalContext({ userId, queryText: message, limit: 3, env: envObj });
+    const journals = await safeJournalContext({ userId, queryText: message, envObj });
     return { gate: { retrieve: false, reason: 'attachment-only' }, rag: null, journals, decision: null };
   }
   // Orchestrator first. On any failure, fall back to the gate.
@@ -118,8 +144,9 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
   if (!decision) {
     const gate = await needsRetrieval(message, { env: envObj });
     if (!gate.retrieve) {
-      const journals = await getJournalContext({ userId, queryText: message, limit: 3, env: envObj });
-      return { gate, rag: null, journals, decision: null };
+      // No search needed means no search at all — not the resource
+      // database, and not the journal either.
+      return { gate, rag: null, journals: EMPTY_JOURNALS, decision: null };
     }
     const rag = await retrieveRagWithLive({
       query: message,
@@ -128,7 +155,7 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
       queryEmbedding: gate.queryEmbedding ?? undefined,
       env: envObj,
     });
-    const journals = await getJournalContext({ userId, queryEmbedding: rag.queryEmbedding, limit: 3, env: envObj });
+    const journals = await safeJournalContext({ userId, queryEmbedding: rag.queryEmbedding, envObj });
     return { gate, rag, journals, decision: null };
   }
   const gate = {
@@ -139,13 +166,9 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
     queryEmbedding: null,
   };
   if (!decision.needs_search) {
-    const journals = await getJournalContext({
-      userId,
-      queryText: message,
-      limit: 3,
-      env: envObj,
-    });
-    return { gate, rag: null, journals, decision };
+    // No search needed means no search at all — not the resource
+    // database, and not the journal either. Straight to the model.
+    return { gate, rag: null, journals: EMPTY_JOURNALS, decision };
   }
   // The orchestrator's search_query is exactly what the embedding
   // model pulls — not the whole message. The web leg runs only when
@@ -157,11 +180,10 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
     env: envObj,
     live: decision.needs_web,
   });
-  const journals = await getJournalContext({
+  const journals = await safeJournalContext({
     userId,
     queryEmbedding: rag.queryEmbedding,
-    limit: 3,
-    env: envObj,
+    envObj,
   });
   return { gate, rag, journals, decision };
 }

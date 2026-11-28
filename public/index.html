@@ -1006,15 +1006,18 @@
         /* ===== Live server (https://streetchat.onrender.com) =====
            Every account and chat call goes to the live server first. The
            free-tier server sleeps when idle and can take up to a minute to
-           wake, so requests wait up to 70 seconds and the UI shows a plain
-           "waking up the server..." state while waiting. Login and
+           wake, so requests wait up to 2 minutes and the UI shows a plain
+           "waking up the server..." state while waiting. A cold first
+           question can need the full wait (a minute to wake, then the
+           orchestrator, the model, and the fallback if the main model
+           is at capacity), so the timeout is 2 minutes, not 70 seconds. Login and
            create-account never fake success: if the server cannot be
            reached or answers with an error, the person stays on the
            form with a plain-language message saying so. Only the
            public chat box falls back to built-in answers, because it
            works without an account. */
         var API_BASE='';
-        var API_TIMEOUT_MS=70000;
+        var API_TIMEOUT_MS=120000;
         var WAKE_TEXT='waking up the server...';
         /* Wake the free-tier server as soon as the page opens, so it is
            ready by the time someone taps Login or Create Account. */
@@ -1118,6 +1121,11 @@
         // First-time anonymous visitors get Rose's rundown once per page
         // session; after that, the short anonymous greeting.
         function anonFirstMsg(){ if(anonRundownShown) return STR[currentLang].anonGreeting; anonRundownShown=true; return FIRST_TIME_RUNDOWN; }
+        // Greetings print once, into an empty chat log. Every entry path
+        // (anonymous, login, create account, SMS terms) funnels through
+        // here, so a double-tap or a second entry can never stack the
+        // same greeting twice — that was the messy repeated greeting.
+        function addGreeting(text){ if(chatLog.children.length===0) addMsg(text,'bot'); }
         function showView(name){
           if(anonMode && name!=='chat' && name!=='peer'){
             if(!choiceShownOnce){ choiceShownOnce=true; showChoiceDialog(); }
@@ -1456,7 +1464,7 @@
           if(choiceDlg) choiceDlg.close();
           var q=pendingQuestion; pendingQuestion=null;
           goInside(); showView('chat');
-          if(q){ ask(q); } else { addMsg(anonFirstMsg(),'bot'); }
+          if(q){ ask(q); } else { addGreeting(anonFirstMsg()); }
         }
         function showSmsTermsGate(onAccepted){
           var body=document.getElementById('smsTermsBody');
@@ -1481,14 +1489,14 @@
         document.getElementById('choiceLogin').addEventListener('click', function(){ if(choiceDlg) choiceDlg.close(); var d=document.getElementById('loginDlg'); if(d && typeof d.showModal==='function') d.showModal(); });
         document.getElementById('choiceAnon').addEventListener('click', enterAnonymously);
         function enterChatFromLanding(q){
-          if(anonMode){ goInside(); showView('chat'); if(q){ ask(q); } else { addMsg(anonFirstMsg(),'bot'); } return; }
+          if(anonMode){ goInside(); showView('chat'); if(q){ ask(q); } else { addGreeting(anonFirstMsg()); } return; }
           if(!signedIn){ pendingQuestion=q||null; showChoiceDialog(); return; }
           if(needsSmsTerms){
             pendingQuestion=q||null;
-            showSmsTermsGate(function(){ goInside(); showView('chat'); var qq=pendingQuestion; pendingQuestion=null; if(qq){ ask(qq); } else { addMsg(GREETING[currentLang],'bot'); } });
+            showSmsTermsGate(function(){ goInside(); showView('chat'); var qq=pendingQuestion; pendingQuestion=null; if(qq){ ask(qq); } else { addGreeting(GREETING[currentLang]); } });
             return;
           }
-          goInside(); showView('chat'); if(q){ ask(q); } else { addMsg(GREETING[currentLang],'bot'); }
+          goInside(); showView('chat'); if(q){ ask(q); } else { addGreeting(GREETING[currentLang]); }
         }
         var landingInput=document.getElementById('landingInput');
         document.getElementById('landingAsk').addEventListener('submit', function(e){ e.preventDefault(); var q=landingInput.value.trim(); landingInput.value=''; enterChatFromLanding(q); });
@@ -1498,14 +1506,18 @@
         var dlg=document.getElementById('loginDlg'), loginNote=document.getElementById('loginNote');
         document.getElementById('loginBtn').addEventListener('click', function(){ loginNote.textContent=''; if(typeof dlg.showModal==='function') dlg.showModal(); });
         document.getElementById('loginCancel').addEventListener('click', function(){ dlg.close(); });
+        // One login request at a time: on a slow (waking) server a second
+        // tap used to fire a second login, and the welcome printed twice.
+        var loginInFlight=false;
         document.getElementById('loginForm').addEventListener('submit', function(e){
           e.preventDefault();
           var name=document.getElementById('loginName').value.trim();
           var phrase=document.getElementById('loginPhrase').value;
           if(!name||!phrase){ loginNote.textContent='Enter your name and your phrase.'; return; }
+          if(loginInFlight) return; loginInFlight=true;
           loginNote.textContent=WAKE_TEXT;
           apiPost('/api/auth/login', {username:name, phrase:phrase}).then(function(r){
-            if(!r.ok){ loginNote.textContent=friendlyAuthError(r, 'Invalid username or personal phrase.'); return; }
+            if(!r.ok){ loginInFlight=false; loginNote.textContent=friendlyAuthError(r, 'Invalid username or personal phrase.'); return; }
             var displayName=name;
             if(r.reached && r.data && r.data.user && (r.data.user.displayName || r.data.user.username)) displayName=(r.data.user.displayName || r.data.user.username);
             signedIn=true; anonMode=false;
@@ -1513,7 +1525,7 @@
             dlg.close();
             var welcome=currentLang==='es' ? ('Hola, '+displayName.split(' ')[0]+". Ya entraste — toca Menú para tus recursos guardados, Estudio Creativo, diario, metas, libreta de direcciones y calendario. ¿Qué necesitas?") : ('Welcome, '+displayName.split(' ')[0]+". You're in — tap Menu for your starred resources, Creative Studio, journal, goals, address book and calendar. What do you need?");
             var qAfterLogin=pendingQuestion; pendingQuestion=null;
-            function enterAfterLogin(){ goInside(); showView('chat'); addMsg(welcome,'bot'); if(qAfterLogin) ask(qAfterLogin); }
+            function enterAfterLogin(){ goInside(); showView('chat'); addGreeting(welcome); if(qAfterLogin) ask(qAfterLogin); }
             if(needsSmsTerms){ showSmsTermsGate(enterAfterLogin); } else { enterAfterLogin(); }
           });
         });
@@ -1580,7 +1592,11 @@
         }
         document.querySelectorAll('[data-create-next]').forEach(function(b){ b.addEventListener('click', function(){ var target=parseInt(b.getAttribute('data-create-next'),10); if(validStep(target-1)) showCreateStep(target); }); });
 
+        // One create-account request at a time: a second tap used to
+        // fire a second registration, and the rundown printed twice.
+        var createInFlight=false;
         function finishCreate(phoneNumber, smsConsent){
+          if(createInFlight) return; createInFlight=true;
           var firstName=document.getElementById('regFirst').value.trim();
           var lastName=document.getElementById('regLast').value.trim();
           var payload={ firstName:firstName, lastName:lastName, phrase:regPhraseEl.value, hintQuestion:document.getElementById('regHint').value.trim(), termsAccepted:true, termsVersion:'2026-11-27', termsAcceptedVersion:'2026-11-27', phoneNumber:phoneNumber||'', smsConsent:!!smsConsent };
@@ -1589,14 +1605,14 @@
             signedIn=true; anonMode=false; needsSmsTerms=false;
             createView.hidden=true;
             goInside(); showView('chat');
-            addMsg(FIRST_TIME_RUNDOWN,'bot');
+            addGreeting(FIRST_TIME_RUNDOWN);
             var qAfterCreate=pendingQuestion; pendingQuestion=null; if(qAfterCreate) ask(qAfterCreate);
           }
           var note5=document.getElementById('note5');
           if(note5) note5.textContent=WAKE_TEXT;
           apiPost('/api/auth/register', payload).then(function(r){
-            if(!r.reached){ if(note5) note5.textContent='Could not reach the StreetChat server, so your account was not created. Check your connection, wait a moment, and try again.'; return; }
-            if(!r.ok){ if(note5) note5.textContent=friendlyAuthError(r, 'Could not create an account. Please try again.'); return; }
+            if(!r.reached){ createInFlight=false; if(note5) note5.textContent='Could not reach the StreetChat server, so your account was not created. Check your connection, wait a moment, and try again.'; return; }
+            if(!r.ok){ createInFlight=false; if(note5) note5.textContent=friendlyAuthError(r, 'Could not create an account. Please try again.'); return; }
             done(r.data ? r.data.user : null);
           });
         }

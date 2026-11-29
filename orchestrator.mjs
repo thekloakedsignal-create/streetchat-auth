@@ -79,9 +79,10 @@ Read the person's message and the recent conversation, then decide:
 14. suggest_plan (true/false): true only when the person seems ready to make a plan and has not already been offered one. Never push a plan.
 15. needs_info (true/false): true only when the person asks for a resource AND a fact you need to find the right one is missing. False otherwise — never ask when the answer does not need the fact, and never ask for a fact already known.
 16. questions (array of strings or null): if needs_info is true, the questions in plain words — only the missing ones that matter for THIS resource. Use reasoning to work out which facts decide eligibility for what they asked for. The kinds of facts that matter are the city they stay in, their age, whether they are a veteran, whether they have a documented disability, whether they have a pet, other barriers such as a ban from a shelter, and their housing status such as already approved and working on documents — but these are examples, not a script: ask only what this resource needs. Null when needs_info is false.
+17. inform (string or null): a short instruction for the model about something the person must be told, in plain words — what they must be told, not the words to say it in. Only when a rule says the person must be informed of something specific. The rule for now: when the person needs immediate shelter in Anaheim or Santa Ana, the model must be told to tell the person they must contact City Net to get into emergency shelter, because it is the only way in — Anaheim City Net (714) 820-9090, Santa Ana City Net (714) 242-3706. Write the instruction with the number for their city. Null otherwise.
 
 Output ONLY a JSON object with exactly these keys, nothing else:
-{"needs_search": true, "search_query": "...", "needs_web": false, "web_query": null, "memory": null, "tab": null, "tab_text": null, "save_contact": null, "save_appointment": null, "save_goal": null, "save_goal_steps": null, "creative_type": null, "creative_prompt": null, "suggest_plan": false, "needs_info": false, "questions": null}`;
+{"needs_search": true, "search_query": "...", "needs_web": false, "web_query": null, "memory": null, "tab": null, "tab_text": null, "save_contact": null, "save_appointment": null, "save_goal": null, "save_goal_steps": null, "creative_type": null, "creative_prompt": null, "suggest_plan": false, "needs_info": false, "questions": null, "inform": null}`;
 
 const EMPTY_DECISION = {
   needs_search: false,
@@ -100,6 +101,7 @@ const EMPTY_DECISION = {
   suggest_plan: false,
   needs_info: false,
   questions: null,
+  inform: null,
 };
 
 function asBool(v, fallback) {
@@ -156,6 +158,7 @@ export function parseOrchestratorJson(text, message) {
     suggest_plan: asBool(parsed.suggest_plan, false),
     needs_info: asBool(parsed.needs_info, false),
     questions: asBool(parsed.needs_info, false) ? asStringArray(parsed.questions) : null,
+    inform: asText(parsed.inform),
   };
 }
 

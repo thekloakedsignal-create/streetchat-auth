@@ -505,14 +505,17 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
     };
   }
   // Rose's own prompts for this turn (see prompt.mjs): a save
-  // confirmation, or the Art Studio pointer — and only when the person
-  // asks to make an image, a song, or a video. Nothing else rides here.
+  // confirmation, the Art Studio pointer — and only when the person
+  // asks to make an image, a song, or a video — or an instruction from
+  // the decider about something the person must be told. Nothing else
+  // rides here.
   const notes = [];
   const tabNote = decision ? tabInstruction(decision) : null;
   if (tabNote) notes.push(tabNote);
   if (decision?.creative_type) {
     notes.push(`The person wants to make a ${decision.creative_type}${decision.creative_prompt ? `: ${decision.creative_prompt}` : ''}. Tell them they can make it in Art Studio from the menu.`);
   }
+  if (decision?.inform) notes.push(decision.inform);
   const orchestratorNote = notes.length ? notes.join(' ') : null;
 
   const messages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts, orchestratorNote });
@@ -613,7 +616,8 @@ export async function* chatStream({ userId = null, message, history = [], topK =
 
   const { gate, rag, journals, decision } = await gatherContext({ message, topK, category, userId, envObj, history });
 
-  const messages = promptFor({ journals, rag, history, message, gate, orchestratorNote: decision ? tabInstruction(decision) : null });
+  const streamNote = [decision ? tabInstruction(decision) : null, decision?.inform].filter(Boolean).join(' ') || null;
+  const messages = promptFor({ journals, rag, history, message, gate, orchestratorNote: streamNote });
 
   const stream = await model.stream(messages);
   for await (const chunk of stream) {

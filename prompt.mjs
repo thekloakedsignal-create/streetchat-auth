@@ -132,9 +132,10 @@ export function buildChatPrompt({
   // verbatim) because it was never trained on PERSONA.
   systemPrompt = PERSONA,
   // Rose's own prompts for this turn (see the header comment): a save
-  // confirmation, or the Art Studio pointer when the person asks to make
-  // something. Rides at the end of the final user message, after the
-  // retrieved information.
+  // confirmation, the Art Studio pointer when the person asks to make
+  // something, or an instruction from the decider about something the
+  // person must be told. Rides at the end of the final user message,
+  // after the retrieved information.
   orchestratorNote = null,
 } = {}) {
   const question = message !== null && message !== undefined ? String(message) : '';

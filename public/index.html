@@ -1451,6 +1451,15 @@
           var path=anonMode ? '/api/chat-anon' : '/api/chat';
           function send(remaining){
             apiPost(path, payload).then(function(r){
+              if(r.reached && r.ok && r.data && Array.isArray(r.data.questions) && r.data.questions.length){
+                // A questions block: the decider needs facts first. No
+                // model answer this turn — the block is the reply, and
+                // the person's answers inform the next search.
+                var block=r.data.questions.map(function(q,i){ return (i+1)+'. '+q; }).join('\n');
+                chatHistory.push({role:'assistant', content:block}); if(chatHistory.length>20) chatHistory=chatHistory.slice(-20);
+                finishBotMsg(pending, block, null);
+                return;
+              }
               var reply=null;
               if(r.reached && r.ok && r.data && typeof r.data.reply==='string' && r.data.reply) reply=r.data.reply;
               if(reply===null && !r.reached && remaining>0){

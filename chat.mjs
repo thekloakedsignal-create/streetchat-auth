@@ -157,10 +157,15 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
     const journals = await safeJournalContext({ userId, queryText: message, envObj });
     return { gate: { retrieve: false, reason: 'attachment-only' }, rag: null, journals, decision: null };
   }
+  // Known facts first: what the app already remembers about this person
+  // (private journal), so the decider asks only for what is actually
+  // missing. Safe: a journal failure just means no known facts, never a
+  // failed turn.
+  const knownJournals = await safeJournalContext({ userId, queryText: message, envObj });
   // Orchestrator first. On any failure, fall back to the gate.
   let decision = null;
   try {
-    decision = await decide({ message, history, env: envObj });
+    decision = await decide({ message, history, facts: knownJournals.personal, env: envObj });
   } catch (e) {
     console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_failed', error: String(e?.message ?? e).slice(0, 200) }));
     decision = null;
@@ -190,6 +195,17 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
     });
     const journals = await safeJournalContext({ userId, queryEmbedding: rag.queryEmbedding, envObj });
     return { gate, rag, journals, decision: null };
+  }
+  if (decision?.needs_info && Array.isArray(decision.questions) && decision.questions.length) {
+    // A fact needed to find the right resource is missing: the questions
+    // go out as a block in the chat, with no search and no main-model
+    // call this turn. The person's answers inform the next search.
+    return {
+      gate: { retrieve: false, reason: 'needs-info', semantic: null, keyword: { matched: false, signals: [] }, queryEmbedding: null },
+      rag: null,
+      journals: knownJournals,
+      decision,
+    };
   }
   const gate = {
     retrieve: decision.needs_search,
@@ -450,6 +466,43 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
     } catch (e) {
       console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_saves_failed', error: String(e?.message ?? e).slice(0, 200) }));
     }
+  }
+  // Missing facts: the questions go out as a block instead of an answer —
+  // no search ran, no model call happens this turn. The person's answers
+  // inform the next search.
+  if (decision?.needs_info && Array.isArray(decision.questions) && decision.questions.length) {
+    return {
+      reply: null,
+      questions: decision.questions,
+      sources: [],
+      journalUsed: { personal: journals.personal.length, general: journals.general.length },
+      sufficient: false,
+      confidence: 'none',
+      topSimilarity: 0,
+      hotlinesMatched: [],
+      retrieved: false,
+      usedFallback: false,
+      orchestrator: decision ? {
+        needsSearch: decision.needs_search,
+        searchQuery: decision.search_query,
+        needsWeb: decision.needs_web,
+        needsInfo: true,
+        tab: decision.tab,
+        saved,
+      } : null,
+      gate: {
+        reason: gate.reason,
+        needSim: gate.semantic?.needSim ?? null,
+        chatSim: gate.semantic?.chatSim ?? null,
+        margin: gate.semantic?.margin ?? null,
+        keywordBoost: gate.semantic?.keywordBoost ?? 0,
+      },
+      live: null,
+      retries: 0,
+      thinkingOnly: false,
+      unverifiedNumbers: [],
+      user: user ? { id: user.id, username: user.username, displayName: user.display_name } : null,
+    };
   }
   // Rose's own prompts for this turn (see prompt.mjs): a save
   // confirmation, or the Art Studio pointer — and only when the person

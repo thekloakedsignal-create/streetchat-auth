@@ -515,8 +515,9 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
         const out = await chatFn({ userId: session.userId, message, history, attachments });
         const reply = out.reply;
         // Journal in the background: the reply is already in hand, and a
-        // journaling failure must never fail the chat response.
-        if (user) {
+        // journaling failure must never fail the chat response. A questions
+        // turn has no reply to journal — the answers turn is journaled.
+        if (user && reply) {
           journalAfterChat({
             userId: session.userId,
             transcript: [
@@ -529,6 +530,7 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
         }
         sendJson(res, 200, {
           reply: out.reply,
+          questions: out.questions ?? null,
           sources: out.sources,
           journalUsed: out.journalUsed,
           sufficient: out.sufficient,
@@ -585,6 +587,7 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
         const out = await chatFn({ userId: null, message, history, attachments });
         sendJson(res, 200, {
           reply: out.reply,
+          questions: out.questions ?? null,
           sources: out.sources,
           journalUsed: out.journalUsed,
           sufficient: out.sufficient,

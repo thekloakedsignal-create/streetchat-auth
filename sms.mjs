@@ -202,7 +202,12 @@ export async function handleIncomingSms(sql, { sender, text }, opts = {}) {
     logEvent('sms_message_while_logged_in', phone, {});
     try {
       const out = await chatFn({ userId: session.session.userId, message: body });
-      const reply = out?.reply ?? '';
+      // A questions turn: the block goes out as plain text, no model
+      // reply. The person's answers inform the next search.
+      const questions = Array.isArray(out?.questions) ? out.questions.filter(Boolean) : [];
+      const reply = questions.length
+        ? questions.map((q, i) => `${i + 1}. ${q}`).join('\n')
+        : (out?.reply ?? '');
       return {
         phone,
         reply,

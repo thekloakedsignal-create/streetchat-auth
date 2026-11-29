@@ -18,6 +18,11 @@
 //      Anything else is a suggestion the main model asks about in chat.
 //   5. Goals? Goal planning and documenting is this agent's job — but
 //      only when the person starts a goal. It never pushes a goal.
+//   6. Missing facts? When the person asks for a resource and a fact
+//      needed to find the right one is missing, ask for it first — the
+//      questions go out as a block in the chat, with no main-model call
+//      that turn. Ernie reasons out which questions matter for the
+//      resource asked for; there is no fixed script, only examples.
 //
 // The strong model is Ernie 5.5 free on OpenRouter
 // (baidu/ernie-5.5-flash-preview:free). It replaces the old gate
@@ -57,7 +62,7 @@ Read the person's message and the recent conversation, then decide:
 2. search_query (string or null): if needs_search is true, write in plain words exactly what the embedding model should pull. Not the whole message — the thing to look up. Example: "free Narcan in Orange County" or "pet-friendly shelter Anaheim". Null when needs_search is false.
 3. needs_web (true/false): true only when the database is probably not enough — the answer may have changed, or it is about something new, hours, or a live listing. False otherwise.
 4. web_query (string or null): if needs_web is true, the web search query in plain words. Null otherwise.
-5. memory (string or null): one short plain sentence worth remembering about this person, or one generally true thing learned. Null when nothing is worth remembering. Never invent anything they did not say. Never include a phone number, address, or full name in a general memory.
+5. memory (string or null): one short plain sentence worth remembering about this person, or one generally true thing learned. Null when nothing is worth remembering. Never invent anything they did not say. Never include a phone number, address, or full name in a general memory. Remember facts that decide which resource fits them when they state them: the city they stay in, their age, whether they are a veteran, whether they have a documented disability, whether they have a pet, other barriers, and their housing status.
 6. tab (string or null): one of contacts, calendar, goals, documents, journal, starred, studio — or null. Set it only when something in this message clearly belongs in that tab. A phone number or address the person shares about their own people or places (their caseworker, clinic, friend, home) belongs in contacts (Address Book) — set tab to contacts and tab_text to the name, number, or address in plain words. A phone number or address they are asking for does not belong anywhere — leave tab null.
 7. tab_text (string or null): if tab is set, the short thing to save or ask about, in plain words. Example: "Maria, caseworker, 714-555-0100". Null otherwise.
 8. save_contact (object or null): only when the person explicitly asked to save a contact, or said yes to saving one. { name, phone, role, notes } — phone may be null.
@@ -67,9 +72,11 @@ Read the person's message and the recent conversation, then decide:
 12. creative_type (string or null): image, music, or video — only when they ask to make one. Null otherwise.
 13. creative_prompt (string or null): what they want made, in their words. Null otherwise.
 14. suggest_plan (true/false): true only when the person seems ready to make a plan and has not already been offered one. Never push a plan.
+15. needs_info (true/false): true only when the person asks for a resource AND a fact you need to find the right one is missing. False otherwise — never ask when the answer does not need the fact, and never ask for a fact already known.
+16. questions (array of strings or null): if needs_info is true, the questions in plain words — only the missing ones that matter for THIS resource. Use reasoning to work out which facts decide eligibility for what they asked for. The kinds of facts that matter are the city they stay in, their age, whether they are a veteran, whether they have a documented disability, whether they have a pet, other barriers such as a ban from a shelter, and their housing status such as already approved and working on documents — but these are examples, not a script: ask only what this resource needs. Null when needs_info is false.
 
 Output ONLY a JSON object with exactly these keys, nothing else:
-{"needs_search": true, "search_query": "...", "needs_web": false, "web_query": null, "memory": null, "tab": null, "tab_text": null, "save_contact": null, "save_appointment": null, "save_goal": null, "save_goal_steps": null, "creative_type": null, "creative_prompt": null, "suggest_plan": false}`;
+{"needs_search": true, "search_query": "...", "needs_web": false, "web_query": null, "memory": null, "tab": null, "tab_text": null, "save_contact": null, "save_appointment": null, "save_goal": null, "save_goal_steps": null, "creative_type": null, "creative_prompt": null, "suggest_plan": false, "needs_info": false, "questions": null}`;
 
 const EMPTY_DECISION = {
   needs_search: false,
@@ -86,6 +93,8 @@ const EMPTY_DECISION = {
   creative_type: null,
   creative_prompt: null,
   suggest_plan: false,
+  needs_info: false,
+  questions: null,
 };
 
 function asBool(v, fallback) {
@@ -98,6 +107,11 @@ function asText(v) {
 }
 function asObject(v) {
   return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+}
+function asStringArray(v, max = 6) {
+  if (!Array.isArray(v)) return null;
+  const out = v.map((s) => String(s ?? '').trim()).filter(Boolean).map((s) => s.slice(0, 200)).slice(0, max);
+  return out.length ? out : null;
 }
 
 /** Parse the orchestrator's JSON, tolerating code fences. Falls back to a safe retrieve-everything decision. */
@@ -135,6 +149,8 @@ export function parseOrchestratorJson(text, message) {
     creative_type: asText(parsed.creative_type),
     creative_prompt: asText(parsed.creative_prompt),
     suggest_plan: asBool(parsed.suggest_plan, false),
+    needs_info: asBool(parsed.needs_info, false),
+    questions: asBool(parsed.needs_info, false) ? asStringArray(parsed.questions) : null,
   };
 }
 
@@ -143,15 +159,23 @@ export function parseOrchestratorJson(text, message) {
  * @returns {Promise<object>} the decision, with every key present.
  * @throws when the orchestrator model cannot be reached (the caller falls back to the gate).
  */
-export async function decide({ message, history = [], env = null, model = null } = {}) {
+export async function decide({ message, history = [], facts = [], env = null, model = null } = {}) {
   if (!message || !String(message).trim()) throw new Error('decide: message is required.');
   const llm = model ?? getOrchestratorModel(env);
   const turns = (Array.isArray(history) ? history : []).slice(-6)
     .map((t) => `${t.role === 'assistant' ? 'StreetChat' : 'Person'}: ${t.content}`)
     .join('\n');
-  const userContent = turns
-    ? `Recent conversation:\n${turns}\n\nNew message: ${String(message)}`
-    : `New message: ${String(message)}`;
+  // What the app already knows about this person (private journal, backend
+  // only) — so the decider asks only for facts that are actually missing.
+  // Journal entries carry entryText; plain strings are accepted too.
+  const known = (Array.isArray(facts) ? facts : [])
+    .map((f) => String(f?.entryText ?? f?.text ?? f ?? '').trim())
+    .filter(Boolean)
+    .slice(0, 5);
+  const knownBlock = known.length
+    ? `What we already know about this person (do not ask for these again):\n${known.map((k) => `- ${k}`).join('\n')}\n\n`
+    : '';
+  const userContent = `${knownBlock}${turns ? `Recent conversation:\n${turns}\n\n` : ''}New message: ${String(message)}`;
   const res = await invokeWithRetries(
     llm,
     [

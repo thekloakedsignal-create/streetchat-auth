@@ -20,7 +20,11 @@
 //     yesterday" has no need-keywords and still retrieves.
 //   - Keywords NEVER veto a retrieval the semantic side wants (the MaXaM
 //     rule — unchanged).
-// When in doubt, RETRIEVE: a missed resource is worse than an extra search.
+// When in doubt, DON'T search: the database is only there when the
+// person is asking for a resource. It is not the default, not the main
+// point, and never the first grab. A missed search is fixed by the
+// person asking again; an unwanted search pushes resources — and
+// housing — nobody asked for.
 //
 // The one hard rule (the MaXaM lesson Rose told us): keywords are a
 // POSITIVE signal only. They can aid a retrieval, but they can NEVER
@@ -46,9 +50,9 @@
 //   CLEAR_MARGIN    — is the only skip path, and only when no keyword fired.
 //
 // If the embedding call itself fails (gateway down), the gate falls back
-// to keywords only — and if neither signal can run, it retrieves: the
-// doubt default. A gate failure must never silently drop a resource
-// request.
+// to keywords only — and if neither signal can run, it does NOT search:
+// the doubt default is no search. A gate failure must never trigger a
+// search on its own.
 import { embedText, embedTexts } from './rag.mjs';
 
 // --- Example sets -----------------------------------------------------------
@@ -107,7 +111,7 @@ export const CHAT_EXAMPLES = [
 //   - Thresholds sit inside the observed gap: retrieve at adjusted
 //     margin >= +0.05, skip at adjusted margin <= -0.05 with chatSim
 //     >= 0.55, and the band in between (-0.05, +0.05) is doubt, which
-//     retrieves. "I'm tired" (margin -0.145, chatSim 0.740) skips: it is
+//     skips. "I'm tired" (margin -0.145, chatSim 0.740) skips: it is
 //     venting with no request, per the gate's job; a follow-up need
 //     retrieves then.
 export const MARGIN_THRESHOLD = 0.05;
@@ -230,7 +234,7 @@ export async function semanticScore(message, { env = null, embedFn = null } = {}
  *   embedding from the semantic side, so the caller can hand it to
  *   retrieveRag() instead of embedding the message a second time.
  *   reason is one of: 'blank' | 'semantic-need' | 'semantic-chat' |
- *   'doubt-default' | 'gate-error-fallback'. The keyword contribution
+ *   'doubt-skip' | 'gate-error-fallback'. The keyword contribution
  *   is reported in the returned `keyword.boost` (0 or KEYWORD_BOOST) and
  *   `semantic.adjustedMargin` — it aids the score, it never decides.
  */
@@ -251,10 +255,11 @@ export async function needsRetrieval(message, { env = null, embedFn = null } = {
     semantic = await semanticScore(text, { env, embedFn });
   } catch (e) {
     // The embedding side failed (gateway down, no token). Fall back to
-    // keywords only — and if nothing can decide, retrieve: the doubt
-    // default. A gate failure must never drop a resource request.
+    // keywords only — and if nothing can decide, do NOT search: the
+    // doubt default is no search. A gate failure must never trigger a
+    // search on its own.
     return {
-      retrieve: true,
+      retrieve: false,
       reason: 'gate-error-fallback',
       semantic: null,
       keyword,
@@ -290,5 +295,5 @@ export async function needsRetrieval(message, { env = null, embedFn = null } = {
   if (decision.decision === 'chat') {
     return { retrieve: false, reason: 'semantic-chat', semantic: decision, keyword: { ...keyword, boost: keywordBoost }, queryEmbedding: semantic.embedding };
   }
-  return { retrieve: true, reason: 'doubt-default', semantic: decision, keyword: { ...keyword, boost: keywordBoost }, queryEmbedding: semantic.embedding };
+  return { retrieve: false, reason: 'doubt-skip', semantic: decision, keyword: { ...keyword, boost: keywordBoost }, queryEmbedding: semantic.embedding };
 }

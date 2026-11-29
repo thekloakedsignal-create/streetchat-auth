@@ -174,7 +174,7 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
       gate = await needsRetrieval(message, { env: envObj });
     } catch (e) {
       console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'gate_failed', error: String(e?.message ?? e).slice(0, 200) }));
-      gate = { retrieve: true, reason: 'gate-failed', semantic: null, keyword: { matched: false, signals: [] }, queryEmbedding: null };
+      gate = { retrieve: false, reason: 'gate-failed', semantic: null, keyword: { matched: false, signals: [] }, queryEmbedding: null };
     }
     if (!gate.retrieve) {
       // No search needed means no search at all — not the resource

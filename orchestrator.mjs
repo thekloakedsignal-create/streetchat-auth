@@ -53,7 +53,7 @@ export const ORCHESTRATOR_SYSTEM_PROMPT = `You are the backend agent for StreetC
 
 Read the person's message and the recent conversation, then decide:
 
-1. needs_search (true/false): does this need the Orange County services database? True when they ask for a resource, help, or information. False for plain chat, joking, venting, or questions about the app itself.
+1. needs_search (true/false): is the user asking for a resource — a place, a service, a phone number, hours, or help with a form or a system? True only then. False for everything else: plain chat, joking, venting, feelings, brainstorming, questions about the app itself. Judge the NEW message on its own: if the person changes the subject, the old question does not carry forward — a joke after a resource question is a joke, not another resource question. When the message is not clearly asking for a resource, say false. Never search by default.
 2. search_query (string or null): if needs_search is true, write in plain words exactly what the embedding model should pull. Not the whole message — the thing to look up. Example: "free Narcan in Orange County" or "pet-friendly shelter Anaheim". Null when needs_search is false.
 3. needs_web (true/false): true only when the database is probably not enough — the answer may have changed, or it is about something new, hours, or a live listing. False otherwise.
 4. web_query (string or null): if needs_web is true, the web search query in plain words. Null otherwise.
@@ -72,7 +72,7 @@ Output ONLY a JSON object with exactly these keys, nothing else:
 {"needs_search": true, "search_query": "...", "needs_web": false, "web_query": null, "memory": null, "tab": null, "tab_text": null, "save_contact": null, "save_appointment": null, "save_goal": null, "save_goal_steps": null, "creative_type": null, "creative_prompt": null, "suggest_plan": false}`;
 
 const EMPTY_DECISION = {
-  needs_search: true,
+  needs_search: false,
   search_query: null,
   needs_web: false,
   web_query: null,
@@ -121,7 +121,7 @@ export function parseOrchestratorJson(text, message) {
     : null;
   const fallbackQuery = String(message ?? '').slice(0, 200) || null;
   return {
-    needs_search: asBool(parsed.needs_search, true),
+    needs_search: asBool(parsed.needs_search, false),
     search_query: asText(parsed.search_query) ?? fallbackQuery,
     needs_web: asBool(parsed.needs_web, false),
     web_query: asText(parsed.web_query),

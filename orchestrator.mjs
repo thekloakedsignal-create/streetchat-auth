@@ -50,7 +50,12 @@ export function getOrchestratorModel(envOverrides, opts = {}) {
     model: env.ORCHESTRATOR_MODEL || ORCHESTRATOR_MODEL,
     configuration: { baseURL: OPENROUTER_BASE_URL },
     temperature: 0,
-    maxTokens: opts.maxTokens ?? 700,
+    // Ernie reasons at length before it writes the JSON answer (538+
+    // reasoning tokens observed for one short message), so the cap has
+    // to leave room for the thinking AND the answer. 700 starved it:
+    // the reply came back cut off with no content at all. 8000 gives it
+    // as much as it needs; the model is free, so tokens cost nothing.
+    maxTokens: opts.maxTokens ?? 8000,
   });
 }
 

@@ -49,7 +49,10 @@
           --bg: #000000; --surface: #0d0d10; --surface2: #17171d; --ink: #f4f4f6; --muted: #b3b3c0; --line: #3d3d49; --accent-ink: #e040fb; --bubble-bot: #1d0a26; --bubble-user: #26262c; --bubble-user-ink: #ffffff; --drawer-bg: #050506; --drawer-ink: #f4f4f6;
         }
       }
-      :root[data-theme="light"] { --bg:#ffffff; --surface:#f6f6f8; --surface2:#eeeeF2; --ink:#17171c; --muted:#55555f; --line:#d9d9e0; --accent-ink:#8f00a8; --bubble-bot:#f0e6f7; --bubble-user:#17171c; --bubble-user-ink:#ffffff; --drawer-bg:#ffffff; --drawer-ink:#17171c; --land-bg:#ffffff; --land-panel:#f6f6f8; --land-ink:#8f00a8; --land-muted:#6e6e78; --land-btn-bg:#ffffff; --land-btn-ink:#8f00a8; --land-btn-active:#ececf1; --land-note-line:#d9d9e0; --land-num:#8f00a8; --land-placeholder:#8a8a96; --land-foot:#6e6e78; color-scheme:light; }
+      :root[data-theme="light"] { --bg:#ffffff; --surface:#f6f6f8; --surface2:#eeeeF2; --ink:#17171c; --muted:#55555f; --line:#d9d9e0; --accent-ink:#8f00a8; --bubble-bot:#f0e6f7; --bubble-user:#17171c; --bubble-user-ink:#ffffff; --drawer-bg:#ffffff; --drawer-ink:#17171c; color-scheme:light; }
+      /* The landing (login) page stays black in both themes: the --land-*
+         vars are NOT overridden here, so they keep their dark base values
+         above. Only the chat/main interface follows the light theme. */
       :root[data-theme="dark"] { --bg:#000000; --surface:#0d0d10; --surface2:#17171d; --ink:#f4f4f6; --muted:#b3b3c0; --line:#3d3d49; --accent-ink:#e040fb; --bubble-bot:#1d0a26; --bubble-user:#26262c; --bubble-user-ink:#ffffff; --drawer-bg:#050506; --drawer-ink:#f4f4f6; color-scheme:dark; }
 
       * { box-sizing: border-box; }
@@ -235,6 +238,10 @@
       .event-date span{font-size:.72rem; text-transform:uppercase; letter-spacing:.06em}
 
       dialog{border:1px solid var(--line); background:var(--bg); color:var(--ink); border-radius:0; padding:22px; width:min(92vw,380px)}
+      /* The pre-login dialogs (login, account choice, SMS terms) stay
+         dark like the login page: they set the dark values on themselves,
+         so everything inside them (text, inputs, buttons) follows. */
+      #loginDlg, #choiceDlg, #smsTermsDlg{ --bg:#0d0d10; --surface:#17171d; --ink:#f4f4f6; --muted:#b3b3c0; --line:#3d3d49; background:var(--bg); color:var(--ink); color-scheme:dark; }
       dialog::backdrop{background:rgba(0,0,0,.6)}
       dialog h2{margin:0 0 6px; font-size:1.2rem}
       dialog p{color:var(--muted); line-height:1.5; font-size:.94rem}

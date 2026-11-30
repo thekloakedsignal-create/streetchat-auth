@@ -18,12 +18,14 @@
 //
 // Env: DATABASE_URL, NEON_AI_GATEWAY_BASE_URL, NEON_AI_GATEWAY_TOKEN
 // (read from .env.local via loadEnv(); never printed). The model calls in
-// summarizeToJournal() also need FEATHERLESS_API_KEY + FEATHERLESS_MODEL.
+// summarizeToJournal() also need the primary model's key — TEMPORARY
+// (Rose 2026-11-29): Ernie while the main model trains (see
+// ROUTE_ALL_TO_ERNIE in model.mjs).
 import { neon } from '@neondatabase/serverless';
 import { SystemMessage, HumanMessage } from '@langchain/core/messages';
 import { loadEnv } from './env.mjs';
 import { embedText, getEnv as ragEnv } from './rag.mjs';
-import { getFeatherlessModel, invokeWithRetries } from './model.mjs';
+import { getPrimaryModel, invokeWithRetries } from './model.mjs';
 
 export const ENTRY_TYPES = ['session', 'learning', 'preference', 'milestone'];
 export const MAX_ENTRY_CHARS = 2000;
@@ -148,10 +150,10 @@ async function modelText(model, systemPrompt, userContent) {
  * @param {object} opts
  * @param {string} opts.userId - the user's UUID (personal journal)
  * @param {Array|string} opts.transcript - [{role, content}] turns, or plain text
- * @param {object} [opts.model] - a LangChain chat model (created if omitted; needs Featherless env)
+ * @param {object} [opts.model] - a LangChain chat model (created if omitted; needs the primary model's key)
  * @param {string[]} [opts.names] - the person's name parts, for the general-journal guard
  * @returns {Promise<{personal: object|null, general: object|null, generalSkippedReason: string|null}>}
- * @throws when the Featherless key/model is missing (no fake entries are ever written)
+ * @throws when the primary model's key is missing (no fake entries are ever written)
  */
 export async function summarizeToJournal({ userId, transcript, model = null, names = [], env = null } = {}) {
   if (!userId) throw new Error('summarizeToJournal: userId is required — the personal journal belongs to a person.');
@@ -161,7 +163,7 @@ export async function summarizeToJournal({ userId, transcript, model = null, nam
   const text = Array.isArray(transcript)
     ? transcript.map((t) => `${t.role === 'assistant' ? 'StreetChat' : 'Person'}: ${t.content}`).join('\n')
     : String(transcript);
-  const llm = model ?? getFeatherlessModel(env);
+  const llm = model ?? getPrimaryModel(env);
 
   const result = { personal: null, general: null, generalSkippedReason: null };
 

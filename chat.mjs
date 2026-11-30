@@ -27,25 +27,24 @@
 //      journals embed the message themselves).
 //   4. Prompt (prompt.mjs): persona + journals + RAG chunks + live results
 //      + history. When retrieval was skipped, no RAG block at all.
-//   5. Model (model.mjs): RoseG/StreetChat — the fine-tuned Qwen 9B on
-//      Featherless AI, via LangChain ChatOpenAI (OpenAI-compatible
-//      baseURL). It is the ONLY chat model in the system: no other chat
-//      model, no small Qwen, nothing else that talks. It answers ONLY
-//      from the retrieved chunks.
+//   5. Model (model.mjs): TEMPORARY (Rose 2026-11-29) — Ernie on
+//      OpenRouter answers all chat turns while the main model trains;
+//      Featherless is bypassed, not removed (see ROUTE_ALL_TO_ERNIE
+//      in model.mjs). It answers ONLY from the retrieved chunks.
 //
-// If FEATHERLESS_API_KEY or FEATHERLESS_MODEL is missing, chat() fails
-// immediately with a clear error naming the missing env var — never a fake
-// reply, never a hardcoded fallback answer. The live model call is blocked
-// until Rose provides the Featherless key + model ID.
+// If the primary model's key is missing, chat() fails immediately with a
+// clear error naming the missing env var — never a fake reply, never a
+// hardcoded fallback answer. The live model call is blocked until Rose
+// provides the key.
 //
 // A streaming variant (chatStream) yields reply chunks as they arrive.
 import { loadEnv } from './env.mjs';
 import { retrieveRagWithLive, tavilySearch } from './live.mjs';
 import { needsRetrieval } from './gate.mjs';
 import { decide, runSaves, tabInstruction } from './orchestrator.mjs';
-import { buildChatPrompt, FALLBACK_PERSONA } from './prompt.mjs';
+import { buildChatPrompt } from './prompt.mjs';
 import { getJournalContext } from './journals.mjs';
-import { getFeatherlessModel, getFallbackModel, fallbackAvailable, invokeWithRetries } from './model.mjs';
+import { getFallbackModel, getPrimaryModel, fallbackAvailable, invokeWithRetries } from './model.mjs';
 import { getUserById } from './auth.mjs';
 import { neon } from '@neondatabase/serverless';
 import { PDFParse } from 'pdf-parse';
@@ -445,7 +444,10 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
   const envObj = getEnv(env);
 
   // Fail fast on the model before spending a gateway call on retrieval.
-  const model = getFeatherlessModel(envObj);
+  // TEMPORARY (Rose 2026-11-29): Ernie while the main model trains —
+  // see ROUTE_ALL_TO_ERNIE in model.mjs. Featherless is bypassed,
+  // not removed.
+  const model = getPrimaryModel(envObj);
 
   let user = null;
   if (userId) {
@@ -520,12 +522,13 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
 
   const messages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts, orchestratorNote });
 
-  // Featherless first, always. Only after three failed Featherless
-  // responses does the live OpenRouter fallback model answer — a real
-  // model call, never a pre-written script. The fallback uses the same
-  // system prompt plus Rose's voice exemplar (FALLBACK_PERSONA), because
-  // it was never trained on PERSONA. If no fallback key is set, the
-  // Featherless error propagates as before.
+  // TEMPORARY (Rose 2026-11-29): the primary model is Ernie while the
+  // main model trains (see ROUTE_ALL_TO_ERNIE in model.mjs). Only after
+  // three failed primary responses does the live OpenRouter fallback
+  // model answer — a real model call, never a pre-written script. The
+  // fallback uses the same system prompt (PERSONA) — the golden exemplar
+  // is out. If no fallback key is set, the primary error propagates as
+  // before.
   let res;
   let usedFallback = false;
   let activeMessages = messages;
@@ -534,7 +537,6 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
   } catch (err) {
     if (!fallbackAvailable(envObj)) throw err;
     const fallbackModel = getFallbackModel(envObj);
-    activeMessages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts, systemPrompt: FALLBACK_PERSONA, orchestratorNote });
     res = await invokeWithRetries(fallbackModel, activeMessages, { maxAttempts: 2 });
     usedFallback = true;
   }
@@ -549,7 +551,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
   if (thinkingOnly) {
     const retryModel = usedFallback
       ? getFallbackModel(envObj, { temperature: 0.7 })
-      : getFeatherlessModel(envObj, { temperature: 0.7 });
+      : getPrimaryModel(envObj, { temperature: 0.7 });
     const retryRes = await invokeWithRetries(retryModel, activeMessages);
     const retryReply = replyText(retryRes);
     retries = 1;
@@ -612,7 +614,9 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
 export async function* chatStream({ userId = null, message, history = [], topK = 8, category = null, env = null } = {}) {
   if (!message || !String(message).trim()) throw new Error('chatStream: message is required.');
   const envObj = getEnv(env);
-  const model = getFeatherlessModel(envObj);
+  // TEMPORARY (Rose 2026-11-29): Ernie while the main model trains —
+  // see ROUTE_ALL_TO_ERNIE in model.mjs.
+  const model = getPrimaryModel(envObj);
 
   const { gate, rag, journals, decision } = await gatherContext({ message, topK, category, userId, envObj, history });
 

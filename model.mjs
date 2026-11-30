@@ -93,6 +93,24 @@ export function fallbackAvailable(envOverrides) {
   return Boolean(env.OPENROUTER_API_KEY);
 }
 
+// --- TEMPORARY primary-model bypass (Rose, 2026-11-29) --------------------
+// While the main model is being trained, ALL chat traffic goes to Ernie
+// (the OpenRouter fallback model). Featherless is bypassed, NOT removed:
+// getFeatherlessModel() and the Featherless code stay exactly as they
+// are. Flip ROUTE_ALL_TO_ERNIE to false to restore Featherless as the
+// primary. Nothing else changes: the orchestrator already uses Ernie.
+export const ROUTE_ALL_TO_ERNIE = true;
+
+/**
+ * The model that answers chat turns. Temporary: Ernie while the main
+ * model trains (see ROUTE_ALL_TO_ERNIE above); Featherless when off.
+ */
+export function getPrimaryModel(envOverrides, opts = {}) {
+  return ROUTE_ALL_TO_ERNIE
+    ? getFallbackModel(envOverrides, opts)
+    : getFeatherlessModel(envOverrides, opts);
+}
+
 // Featherless is often briefly at capacity (429 "temporarily at capacity").
 // Rose: send the request up to 4 times to get a response. Retry ONLY
 // rate-limit/capacity errors; anything else throws at once. Backoff is

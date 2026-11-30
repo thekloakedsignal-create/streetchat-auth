@@ -1572,6 +1572,7 @@
           anonMode=true;
           if(choiceDlg) choiceDlg.close();
           var q=pendingQuestion; pendingQuestion=null;
+          clearLocalUserState();
           goInside(); showView('chat');
           if(q){ ask(q); } else { addGreeting(anonFirstMsg()); }
         }
@@ -1634,7 +1635,7 @@
             dlg.close();
             var welcome=currentLang==='es' ? ('Hola, '+displayName.split(' ')[0]+". Ya entraste — toca Menú para tus recursos guardados, Estudio Creativo, diario, metas, libreta de direcciones y calendario. ¿Qué necesitas?") : ('Welcome, '+displayName.split(' ')[0]+". You're in — tap Menu for your starred resources, Creative Studio, journal, goals, address book and calendar. What do you need?");
             var qAfterLogin=pendingQuestion; pendingQuestion=null;
-            function enterAfterLogin(){ goInside(); showView('chat'); addGreeting(welcome); if(qAfterLogin) ask(qAfterLogin); }
+            function enterAfterLogin(){ clearLocalUserState(); goInside(); showView('chat'); addGreeting(welcome); if(qAfterLogin) ask(qAfterLogin); }
             if(needsSmsTerms){ showSmsTermsGate(enterAfterLogin); } else { enterAfterLogin(); }
           });
         });
@@ -1713,6 +1714,7 @@
             demoAccount={ username:((serverUser && serverUser.username) ? serverUser.username : (firstName+' '+lastName)).toLowerCase(), hintQuestion:payload.hintQuestion, firstName:firstName };
             signedIn=true; anonMode=false; needsSmsTerms=false;
             createView.hidden=true;
+            clearLocalUserState();
             goInside(); showView('chat');
             addGreeting(NEW_ACCOUNT_WELCOME);
             var qAfterCreate=pendingQuestion; pendingQuestion=null; if(qAfterCreate) ask(qAfterCreate);
@@ -1819,6 +1821,20 @@
           chatHistory=[];
           chatLog.innerHTML='';
           showView('chat');
+        }
+        // Account change: wipe everything this page remembers about the
+        // previous person. A borrowed phone must never show the last
+        // user's conversation, stars, or thread — the new account starts
+        // empty and loads only its own data from the server. Called on
+        // create account, login, and entering anonymously.
+        function clearLocalUserState(){
+          currentThreadId=null;
+          chatHistory=[];
+          if(chatLog) chatLog.innerHTML='';
+          starredItems=[];
+          if(typeof renderStars==='function') renderStars();
+          var tl=document.getElementById('threadsList'); if(tl) tl.innerHTML='';
+          var jl=document.getElementById('journalList'); if(jl) jl.innerHTML='';
         }
         function loadThreads(){
           var list=document.getElementById('threadsList');

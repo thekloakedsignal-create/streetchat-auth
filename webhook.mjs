@@ -20,6 +20,7 @@ import {
 } from './sessions.mjs';
 import { loginUser, registerUser, getHintQuestion, getUserById, acceptSmsTerms, needsSmsTerms, GENERIC_FAILURE } from './auth.mjs';
 import { handleIncomingSms, createTextbeeClient } from './sms.mjs';
+import { getWebChatHistory, recordWebChatTurn } from './web_history.mjs';
 import { chat, normalizeAttachments } from './chat.mjs';
 import { submitPeerAdvice, listPendingPeerAdvice, reviewPeerAdvice } from './peer_advice.mjs';
 import { summarizeToJournal } from './journals.mjs';
@@ -527,6 +528,11 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
             names: String(user.display_name ?? '').split(/\s+/).filter(Boolean),
             summarizeFn,
           });
+          // Web chat history: save this turn for the account, in the
+          // background like the journal — a history failure must never
+          // fail the chat response. Only real answers are recorded; a
+          // questions turn has no reply to save.
+          recordWebChatTurn(sql, session.userId, message.trim() || '[Attached file: ' + attachments.map((a) => a.name).join(', ') + ']', reply).catch(() => {});
         }
         sendJson(res, 200, {
           reply: out.reply,
@@ -538,6 +544,21 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           topSimilarity: out.topSimilarity,
           unverifiedNumbers: out.unverifiedNumbers,
         });
+        return;
+      }
+
+      // --- Web chat history: GET /api/chat-history ---
+      // The signed-in account's past turns, newest 20, oldest first, so
+      // the page can pick up the conversation after a reload. History
+      // belongs to the account, never to a device — the session decides.
+      if (req.method === 'GET' && url.pathname === '/api/chat-history') {
+        const session = await getWebSession(sql, req);
+        if (!session) {
+          sendJson(res, 401, { error: 'not logged in' });
+          return;
+        }
+        const turns = await getWebChatHistory(sql, session.userId);
+        sendJson(res, 200, { ok: true, turns });
         return;
       }
 

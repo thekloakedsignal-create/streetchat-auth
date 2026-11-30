@@ -1048,6 +1048,7 @@
               if(data && data.ok && data.user){
                 signedIn=true;
                 needsSmsTerms = data.user.smsTermsAccepted === false;
+                seedChatHistory();
               }
             }).catch(function(){});
           }catch(e){}
@@ -1110,7 +1111,7 @@
         if(!root.getAttribute('data-theme')) root.setAttribute('data-theme','light');
         paintThemeBtn();
 
-        function goInside(){ landing.hidden=true; if(createView) createView.hidden=true; inside.hidden=false; window.scrollTo(0,0); }
+        function goInside(){ landing.hidden=true; if(createView) createView.hidden=true; inside.hidden=false; window.scrollTo(0,0); if(signedIn){ seedChatHistory(); renderChatHistory(); } }
         document.getElementById('backBtn').addEventListener('click', function(){ closeDrawer(); inside.hidden=true; if(createView) createView.hidden=true; landing.hidden=false; window.scrollTo(0,0); });
 
         var smsBtn=document.getElementById('smsBtn'), smsNote=document.getElementById('smsNote');
@@ -1434,6 +1435,40 @@
         function showDots(el){ if(el) el.innerHTML=DOTS_HTML; }
         function finishBotMsg(d, text, sources){ d.innerHTML=renderMd(text); if(signedIn && Array.isArray(sources) && sources.length){ var src=document.createElement('div'); src.className='src-list'; sources.slice(0,4).forEach(function(sc){ var row=document.createElement('div'); row.className='src-row'; var t=document.createElement('span'); t.textContent=sc.title||'Source'; row.appendChild(t); var st=document.createElement('button'); st.type='button'; st.className='star-btn'; st.textContent='☆'; st.setAttribute('aria-label','Star this resource'); st.addEventListener('click', function(){ starSource(sc); st.textContent='★'; st.disabled=true; }); row.appendChild(st); src.appendChild(row); }); d.appendChild(src); } d.scrollIntoView({block:'nearest'}); }
         var chatHistory=[];
+        /* ===== Saved web chat history =====
+           A signed-in account's past turns live on the server
+           (web_chat_history, newest 20 rows — the same window the page
+           keeps in memory). The page seeds them into chatHistory as soon
+           as the session is known, and renders them when chat opens —
+           oldest first, above anything new, so the conversation picks up
+           where it left off. Anonymous chat has no account, so nothing is
+           saved or loaded for it. A failed seed retries on the next entry
+           into chat. */
+        var chatHistorySeeded=false, chatHistoryRendered=false, chatHistorySeedPromise=null;
+        function renderChatHistory(){
+          if(chatHistoryRendered || !chatHistorySeeded || !chatHistory.length) return;
+          chatHistoryRendered=true;
+          var anchor=chatLog.firstChild, last=null;
+          for(var i=0; i<chatHistory.length; i++){
+            var t=chatHistory[i];
+            var d=document.createElement('div'); d.className='msg '+(t.role==='user'?'user':'bot');
+            if(t.role==='bot'){ d.innerHTML=renderMd(t.content); } else { d.textContent=t.content; }
+            chatLog.insertBefore(d, anchor);
+            last=d;
+          }
+          if(last) last.scrollIntoView({block:'nearest'});
+        }
+        function seedChatHistory(){
+          if(chatHistorySeedPromise) return chatHistorySeedPromise;
+          chatHistorySeedPromise=apiGet('/api/chat-history').then(function(r){
+            if(r.reached && r.ok && r.data && Array.isArray(r.data.turns)){
+              chatHistory=r.data.turns.slice(-20);
+              chatHistorySeeded=true;
+              renderChatHistory();
+            } else { chatHistorySeedPromise=null; }
+          }).catch(function(){ chatHistorySeedPromise=null; });
+          return chatHistorySeedPromise;
+        }
         var pendingAttachments=[];
         var attachInput=document.getElementById('attachInput');
         var attachRow=document.getElementById('attachRow');

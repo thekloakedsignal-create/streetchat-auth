@@ -360,59 +360,6 @@ function publicSources(chunks) {
   }));
 }
 
-// --- Phone-number verification -------------------------------------------
-// The model sometimes invents a plausible-looking phone number (wrong
-// digits, right shape) even though the prompt says to use only numbers
-// from the sources. A wrong number is the worst failure for this app —
-// someone calls it in a crisis. So every phone-like string in the reply
-// is checked against the retrieved chunks (digit-normalized, so format
-// differences don't matter) plus the safety numbers from the persona.
-// Any number that isn't in either gets flagged, not silently served:
-// the reply gains a plain "couldn't verify this number — double-check
-// before you call" note, and the caller gets the list in
-// `unverifiedNumbers`. This is a guard, not a cure — the durable fix is
-// grounding-focused examples in the SFT corpus.
-const TRUSTED_NUMBERS = new Set([
-  '911', '988',
-  '8004843731', // Never Use Alone
-  '8009720590', // SafeSpot
-  '8556254657', // OC Links
-  '7149539373', // Phoenix House Santa Ana (business hours)
-  '7147520854', // Phoenix House Santa Ana (after hours)
-]);
-
-function normalizeDigits(s) {
-  const d = String(s ?? '').replace(/\D/g, '');
-  return d.length === 11 && d.startsWith('1') ? d.slice(1) : d;
-}
-
-function extractPhoneNumbers(text) {
-  const found = new Map();
-  for (const m of String(text ?? '').matchAll(/(?:\+?1[-. ]?)?\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4}/g)) {
-    const digits = normalizeDigits(m[0]);
-    if (digits.length === 10) found.set(digits, m[0]);
-  }
-  return found;
-}
-
-export function verifyPhoneNumbers(reply, chunks) {
-  const inSources = new Set();
-  for (const c of chunks ?? []) {
-    for (const m of String(c.text ?? '').matchAll(/(?:\+?1[-. ]?)?\(?\d{3}\)?[-. ]?\d{3}[-. ]?\d{4}/g)) {
-      const digits = normalizeDigits(m[0]);
-      if (digits.length === 10) inSources.add(digits);
-    }
-  }
-  const inReply = extractPhoneNumbers(reply);
-  const unverified = [];
-  for (const [digits, shown] of inReply) {
-    if (!inSources.has(digits) && !TRUSTED_NUMBERS.has(digits)) {
-      unverified.push({ digits, shown });
-    }
-  }
-  return unverified;
-}
-
 /**
  * One chat turn.
  *
@@ -507,7 +454,6 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
       live: null,
       retries: 0,
       thinkingOnly: false,
-      unverifiedNumbers: [],
       user: user ? { id: user.id, username: user.username, displayName: user.display_name } : null,
     };
   }
@@ -582,14 +528,6 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
     }
   }
 
-  // Phone-number guard: flag any number in the reply that isn't in the
-  // retrieved sources (or the persona's safety numbers). On a skipped
-  // turn there are no sources, so any number the model gives is flagged.
-  const unverifiedNumbers = verifyPhoneNumbers(reply, rag ? rag.chunks : []);
-  if (unverifiedNumbers.length) {
-    const shown = unverifiedNumbers.map((n) => n.shown).join(', ');
-    reply = `${reply}\n\nHeads up: I couldn't verify this number in my sources — please double-check it before you call: ${shown}.`;
-  }
   // The photo could not be read (the image model failed and the answer
   // came from the words alone). Say so plainly instead of pretending
   // the photo was seen.
@@ -626,7 +564,6 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
       : null,
     retries,
     thinkingOnly,
-    unverifiedNumbers,
     user: user ? { id: user.id, username: user.username, displayName: user.display_name } : null,
   };
 }

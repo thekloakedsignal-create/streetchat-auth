@@ -553,7 +553,6 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           sufficient: out.sufficient,
           confidence: out.confidence,
           topSimilarity: out.topSimilarity,
-          unverifiedNumbers: out.unverifiedNumbers,
         });
         return;
       }
@@ -641,7 +640,6 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           sufficient: out.sufficient,
           confidence: out.confidence,
           topSimilarity: out.topSimilarity,
-          unverifiedNumbers: out.unverifiedNumbers,
         });
         return;
       }

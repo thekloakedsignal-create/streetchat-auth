@@ -391,6 +391,7 @@
             </button>
           </div>
         </form>
+        <p class="muted" id="landingNote" hidden></p>
         <div class="land-actions">
           <button class="land-btn" id="loginBtn" type="button" data-i18n="login">Login</button>
           <button class="land-btn" id="createBtn" type="button">Create Account</button>
@@ -762,6 +763,7 @@
           <button class="nav-item" type="button" data-view="contacts"><span class="nav-icon">◉</span><span class="nav-text"><b>Address Book</b></span></button>
           <button class="nav-item" type="button" data-view="calendar"><span class="nav-icon">▦</span><span class="nav-text"><b>Calendar</b></span></button>
           <button class="nav-item" type="button" data-view="peer"><span class="nav-icon">🗣</span><span class="nav-text"><b>Peer advice</b></span></button>
+          <button class="nav-item" type="button" id="logoutBtn" hidden><span class="nav-icon">🚪</span><span class="nav-text"><b>Log out</b></span></button>
         </nav>
       </aside>
 
@@ -1064,6 +1066,7 @@
               if(data && data.ok && data.user){
                 signedIn=true;
                 needsSmsTerms = data.user.smsTermsAccepted === false;
+                armIdleLogout(); syncLogoutBtn();
               }
             }).catch(function(){});
           }catch(e){}
@@ -1126,7 +1129,7 @@
         if(!root.getAttribute('data-theme')) root.setAttribute('data-theme','light');
         paintThemeBtn();
 
-        function goInside(){ landing.hidden=true; if(createView) createView.hidden=true; inside.hidden=false; window.scrollTo(0,0); }
+        function goInside(){ var ln=document.getElementById('landingNote'); if(ln){ ln.textContent=''; ln.hidden=true; } landing.hidden=true; if(createView) createView.hidden=true; inside.hidden=false; window.scrollTo(0,0); }
         document.getElementById('backBtn').addEventListener('click', function(){ closeDrawer(); inside.hidden=true; if(createView) createView.hidden=true; landing.hidden=false; window.scrollTo(0,0); });
 
         var smsBtn=document.getElementById('smsBtn'), smsNote=document.getElementById('smsNote');
@@ -1573,6 +1576,7 @@
           if(choiceDlg) choiceDlg.close();
           var q=pendingQuestion; pendingQuestion=null;
           clearLocalUserState();
+          clearIdleLogout(); syncLogoutBtn();
           goInside(); showView('chat');
           if(q){ ask(q); } else { addGreeting(anonFirstMsg()); }
         }
@@ -1635,7 +1639,7 @@
             dlg.close();
             var welcome=currentLang==='es' ? ('Hola, '+displayName.split(' ')[0]+". Ya entraste — toca Menú para tus recursos guardados, Estudio Creativo, diario, metas, libreta de direcciones y calendario. ¿Qué necesitas?") : ('Welcome, '+displayName.split(' ')[0]+". You're in — tap Menu for your starred resources, Creative Studio, journal, goals, address book and calendar. What do you need?");
             var qAfterLogin=pendingQuestion; pendingQuestion=null;
-            function enterAfterLogin(){ clearLocalUserState(); goInside(); showView('chat'); addGreeting(welcome); if(qAfterLogin) ask(qAfterLogin); }
+            function enterAfterLogin(){ clearLocalUserState(); armIdleLogout(); syncLogoutBtn(); goInside(); showView('chat'); addGreeting(welcome); if(qAfterLogin) ask(qAfterLogin); }
             if(needsSmsTerms){ showSmsTermsGate(enterAfterLogin); } else { enterAfterLogin(); }
           });
         });
@@ -1715,6 +1719,7 @@
             signedIn=true; anonMode=false; needsSmsTerms=false;
             createView.hidden=true;
             clearLocalUserState();
+            armIdleLogout(); syncLogoutBtn();
             goInside(); showView('chat');
             addGreeting(NEW_ACCOUNT_WELCOME);
             var qAfterCreate=pendingQuestion; pendingQuestion=null; if(qAfterCreate) ask(qAfterCreate);
@@ -1836,6 +1841,41 @@
           var tl=document.getElementById('threadsList'); if(tl) tl.innerHTML='';
           var jl=document.getElementById('journalList'); if(jl) jl.innerHTML='';
         }
+        // Log out + idle logout. The server already revokes the session
+        // (POST /api/auth/logout) and clears the cookie; the page wipes
+        // its local state and returns to the landing. After 30 minutes
+        // with no tap or keypress, the page signs the person out on its
+        // own — same as SMS, which already expires after 30 idle minutes.
+        // The timer never listens to scroll: a reply arriving scrolls
+        // the chat, and that must not count as the person being active.
+        var IDLE_LOGOUT_MS = 30 * 60 * 1000;
+        var idleTimer = null;
+        function clearIdleLogout(){ if(idleTimer){ clearTimeout(idleTimer); idleTimer=null; } }
+        function armIdleLogout(){
+          clearIdleLogout();
+          if(!signedIn) return;
+          idleTimer = setTimeout(function(){ doLogout(true); }, IDLE_LOGOUT_MS);
+        }
+        function noteActivity(){ if(signedIn) armIdleLogout(); }
+        function syncLogoutBtn(){ var b=document.getElementById('logoutBtn'); if(b) b.hidden = !signedIn; }
+        function doLogout(idle){
+          clearIdleLogout();
+          closeDrawer();
+          try{ apiPost('/api/auth/logout', {}); }catch(e){}
+          signedIn=false; anonMode=false; needsSmsTerms=false;
+          demoAccount=null;
+          clearLocalUserState();
+          inside.hidden=true; if(createView) createView.hidden=true; landing.hidden=false;
+          var ln=document.getElementById('landingNote');
+          if(ln){
+            if(idle){ ln.textContent = currentLang==='es' ? 'Se cerró tu sesión después de 30 minutos sin actividad. Inicia sesión de nuevo para continuar.' : 'You were signed out after 30 minutes with no activity. Log in again to continue.'; ln.hidden=false; }
+            else { ln.textContent=''; ln.hidden=true; }
+          }
+          syncLogoutBtn();
+          window.scrollTo(0,0);
+        }
+        ['pointerdown','keydown','touchstart'].forEach(function(ev){ window.addEventListener(ev, noteActivity, {passive:true}); });
+        document.getElementById('logoutBtn').addEventListener('click', function(){ doLogout(false); });
         function loadThreads(){
           var list=document.getElementById('threadsList');
           var pill=document.getElementById('threadsPill');

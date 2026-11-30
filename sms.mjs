@@ -1,4 +1,5 @@
-// StreetChat SMS channel: TextBee client + the incoming-message login flow.
+// StreetChat SMS channel: TextBee client + the incoming-message flow.
+// Guest chat by default; sign in with LOGIN to reach an account.
 // One account per person, shared by web and SMS. The phone number is a
 // communication channel, never identity: it is only the lookup key for the
 // server-managed session. No personal data is disclosed before login, and a
@@ -20,7 +21,16 @@ export const SMS_PHRASE_PROMPT = 'Thanks. Now reply with your personal phrase.';
 export const SMS_HELP =
   'StreetChat: Text STATUS to check your login, or LOGOUT to log out. Your account and saved things are the same on the web and by text.';
 export const SMS_LOGGED_OUT =
-  "You've been logged out of StreetChat on this phone. Text anything to log in again.";
+  'You have been logged out of StreetChat on this phone. Text LOGIN to log in again, or text your question to chat as a guest.';
+// First text from a number that is not signed in: the person is told they
+// are chatting as a guest and how to reach their account. Rides at the
+// start of the reply to that first text, before the answer.
+export const SMS_GUEST_INTRO =
+  'You are chatting as a guest. If you want your account and saved things, text LOGIN to sign in.';
+export const SMS_GUEST_HELP =
+  'StreetChat: text your question and I will answer. To use your account, text LOGIN to sign in.';
+export const SMS_NOT_LOGGED_IN =
+  'You are not logged in. Text LOGIN to sign in, or just text your question to chat as a guest.';
 
 export function loggedInReply(displayName) {
   return `You're logged in as ${displayName}. Text HELP for options, LOGOUT to log out.`;
@@ -82,8 +92,12 @@ export function createTextbeeClient({ apiKey, deviceId = null }) {
 // and never sends anything itself: the caller (webhook server or poller)
 // delivers the reply through the TextBee client. That keeps this function
 // testable without sending a real SMS.
-// Logged-in chat turns additionally return { segments, userId, chatted: true },
+// Chat turns additionally return { segments, userId, chatted: true },
 // where segments is the reply split for SMS by splitSms().
+// A text thread keeps its own history (sms_history, newest 6 turns), so the
+// decider and the model see what was already said — the same history the
+// web client passes. Without it, every text is judged alone and the system
+// re-asks questions the person already answered.
 
 function normName(s) {
   return String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -96,7 +110,7 @@ function logEvent(event, phone, extra = {}) {
 
 async function getConversation(sql, phone) {
   const rows = await sql`
-    SELECT phone_number, state, pending_username FROM sms_conversations
+    SELECT phone_number, state, pending_username, updated_at FROM sms_conversations
     WHERE phone_number = ${phone}`;
   return rows[0] ?? null;
 }
@@ -163,15 +177,62 @@ export function splitSms(text) {
   return segments;
 }
 
+// A guest's first text gets the sign-in explanation. The window is 30
+// minutes of no texts: after that, the next text is a first text again.
+const GUEST_TIMEOUT_MS = 30 * 60 * 1000;
+function isFirstGuestText(convo) {
+  if (!convo || convo.state !== 'guest') return true;
+  const last = convo.updated_at ? new Date(convo.updated_at).getTime() : 0;
+  return Number.isNaN(last) || Date.now() - last > GUEST_TIMEOUT_MS;
+}
+
+// --- SMS conversation history (sms_history) ---
+// The newest 6 turns (user + assistant) for one number, oldest first, in
+// the [{ role, content }] shape chat() takes. Only real chat turns are
+// recorded: commands and login-flow messages are not part of the
+// conversation the model needs to see.
+const SMS_HISTORY_TURNS = 6;
+
+async function getSmsHistory(sql, phone) {
+  const rows = await sql`
+    SELECT role, content FROM sms_history
+    WHERE phone_number = ${phone}
+    ORDER BY created_at DESC, id DESC
+    LIMIT ${SMS_HISTORY_TURNS * 2}`;
+  return rows.reverse().map((r) => ({ role: r.role, content: r.content }));
+}
+
+async function recordSmsTurn(sql, phone, userText, assistantText) {
+  await sql`
+    INSERT INTO sms_history (phone_number, role, content)
+    VALUES (${phone}, 'user', ${userText})`;
+  await sql`
+    INSERT INTO sms_history (phone_number, role, content)
+    VALUES (${phone}, 'assistant', ${assistantText})`;
+  // Keep only the newest 6 turns for this number.
+  await sql`
+    DELETE FROM sms_history WHERE phone_number = ${phone}
+      AND id NOT IN (
+        SELECT id FROM sms_history WHERE phone_number = ${phone}
+        ORDER BY created_at DESC, id DESC LIMIT ${SMS_HISTORY_TURNS * 2})`;
+}
+
+async function clearSmsHistory(sql, phone) {
+  await sql`DELETE FROM sms_history WHERE phone_number = ${phone}`;
+}
+
 /**
  * Handle one incoming SMS. `sql` is the Neon client.
  * Returns { phone, reply } where reply is the text to send back, or null
  * for no reply (empty message).
  * `opts.chatFn` is the chat turn function (defaults to the real `chat`
- * from chat.mjs); tests pass a stub. A logged-in message that is not a
- * command (HELP / STATUS / LOGOUT) goes through chatFn and returns
+ * from chat.mjs); tests pass a stub. A message that is not a command goes
+ * through chatFn with the thread's history and returns
  * { phone, reply, segments, userId, chatted: true }; if the chat call
  * fails, a generic sorry reply is returned with chatted: false.
+ * A number with no live session chats as a guest (userId null, nothing
+ * saved) unless it texts LOGIN, which starts the sign-in flow; the first
+ * guest text also carries the sign-in explanation.
  */
 export async function handleIncomingSms(sql, { sender, text }, opts = {}) {
   const chatFn = opts.chatFn ?? chat;
@@ -185,9 +246,14 @@ export async function handleIncomingSms(sql, { sender, text }, opts = {}) {
     const user = await getUserById(sql, session.session.userId);
     const displayName = user?.display_name ?? 'StreetChat';
     const command = body.toUpperCase();
+    if (command === 'LOGIN') {
+      logEvent('sms_login_already', phone, {});
+      return { phone, reply: `You're already logged in as ${displayName}.` };
+    }
     if (command === 'LOGOUT') {
       await revokeSessionById(sql, session.session.id);
       await clearConversation(sql, phone);
+      await clearSmsHistory(sql, phone);
       logEvent('sms_logout', phone, { ok: true });
       return { phone, reply: SMS_LOGGED_OUT };
     }
@@ -201,13 +267,15 @@ export async function handleIncomingSms(sql, { sender, text }, opts = {}) {
     }
     logEvent('sms_message_while_logged_in', phone, {});
     try {
-      const out = await chatFn({ userId: session.session.userId, message: body });
+      const history = await getSmsHistory(sql, phone);
+      const out = await chatFn({ userId: session.session.userId, message: body, history });
       // A questions turn: the block goes out as plain text, no model
       // reply. The person's answers inform the next search.
       const questions = Array.isArray(out?.questions) ? out.questions.filter(Boolean) : [];
       const reply = questions.length
         ? questions.map((q, i) => `${i + 1}. ${q}`).join('\n')
         : (out?.reply ?? '');
+      if (reply) await recordSmsTurn(sql, phone, body, reply);
       return {
         phone,
         reply,
@@ -229,15 +297,10 @@ export async function handleIncomingSms(sql, { sender, text }, opts = {}) {
     }
   }
 
-  // 2. No live session: walk the login flow.
+  // 2. No live session: a guest chats, or the person signs in with LOGIN.
+  // A half-finished login is picked up where it left off.
   const convo = await getConversation(sql, phone);
-  if (!convo) {
-    await setConversation(sql, phone, 'awaiting_username', null);
-    logEvent('sms_login_start', phone, {});
-    return { phone, reply: SMS_GREETING };
-  }
-
-  if (convo.state === 'awaiting_username') {
+  if (convo?.state === 'awaiting_username') {
     const username = normName(body);
     if (!username) {
       return { phone, reply: 'Please reply with your username (first and last name).' };
@@ -247,18 +310,74 @@ export async function handleIncomingSms(sql, { sender, text }, opts = {}) {
     return { phone, reply: SMS_PHRASE_PROMPT };
   }
 
-  // awaiting_phrase: `body` is the personal phrase. It is passed straight to
-  // loginUser and never logged, never stored, never echoed back.
-  const result = await loginUser(sql, { username: convo.pending_username, phrase: body });
-  if (!result.ok) {
-    // Identical generic message whether the username or the phrase was wrong:
-    // no enumeration, and the DB lockout in loginUser still applies.
+  if (convo?.state === 'awaiting_phrase') {
+    // `body` is the personal phrase. It is passed straight to loginUser
+    // and never logged, never stored, never echoed back.
+    const result = await loginUser(sql, { username: convo.pending_username, phrase: body });
+    if (!result.ok) {
+      // Identical generic message whether the username or the phrase was wrong:
+      // no enumeration, and the DB lockout in loginUser still applies.
+      await clearConversation(sql, phone);
+      logEvent('sms_login_failed', phone, {});
+      return { phone, reply: GENERIC_FAILURE };
+    }
     await clearConversation(sql, phone);
-    logEvent('sms_login_failed', phone, {});
-    return { phone, reply: GENERIC_FAILURE };
+    await createSession(sql, { userId: result.user.id, channel: 'sms', channelKey: phone });
+    logEvent('sms_login_ok', phone, {});
+    return { phone, reply: loggedInReply(result.user.displayName) };
   }
-  await clearConversation(sql, phone);
-  await createSession(sql, { userId: result.user.id, channel: 'sms', channelKey: phone });
-  logEvent('sms_login_ok', phone, {});
-  return { phone, reply: loggedInReply(result.user.displayName) };
+
+  const command = body.toUpperCase();
+  if (command === 'LOGIN') {
+    await setConversation(sql, phone, 'awaiting_username', null);
+    logEvent('sms_login_start', phone, {});
+    return { phone, reply: SMS_GREETING };
+  }
+  if (command === 'HELP') {
+    logEvent('sms_guest_help', phone, {});
+    return { phone, reply: SMS_GUEST_HELP };
+  }
+  if (command === 'STATUS' || command === 'LOGOUT') {
+    logEvent('sms_guest_not_logged_in', phone, {});
+    return { phone, reply: SMS_NOT_LOGGED_IN };
+  }
+
+  // Guest chat: the question is answered with no account, nothing saved.
+  // The first text from a number that is not signed in also explains how
+  // to reach their account. After 30 minutes with no texts, the next text
+  // is a first text again.
+  const firstText = isFirstGuestText(convo);
+  logEvent(firstText ? 'sms_guest_first' : 'sms_guest_message', phone, {});
+  try {
+    const history = await getSmsHistory(sql, phone);
+    const out = await chatFn({ userId: null, message: body, history });
+    // A questions turn: the block goes out as plain text, no model reply.
+    // The person's answers inform the next search.
+    const questions = Array.isArray(out?.questions) ? out.questions.filter(Boolean) : [];
+    let reply = questions.length
+      ? questions.map((q, i) => `${i + 1}. ${q}`).join('\n')
+      : (out?.reply ?? '');
+    const bareReply = reply;
+    if (firstText && reply) reply = `${SMS_GUEST_INTRO}\n\n${reply}`;
+    await setConversation(sql, phone, 'guest', null);
+    if (bareReply) await recordSmsTurn(sql, phone, body, bareReply);
+    return {
+      phone,
+      reply,
+      segments: splitSms(reply),
+      userId: null,
+      chatted: true,
+    };
+  } catch (err) {
+    // Log the error message only — never the message text.
+    console.error(JSON.stringify({
+      ts: new Date().toISOString(), event: 'sms_guest_chat_error', phone,
+      error: String(err?.message ?? err),
+    }));
+    return {
+      phone,
+      reply: 'Sorry — I hit a problem answering that. Try again in a bit.',
+      chatted: false,
+    };
+  }
 }

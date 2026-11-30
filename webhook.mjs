@@ -20,7 +20,7 @@ import {
 } from './sessions.mjs';
 import { loginUser, registerUser, getHintQuestion, getUserById, acceptSmsTerms, needsSmsTerms, GENERIC_FAILURE } from './auth.mjs';
 import { handleIncomingSms, createTextbeeClient } from './sms.mjs';
-import { getWebChatHistory, recordWebChatTurn } from './web_history.mjs';
+import { createThread, getThread, getThreads, getThreadTurns, recordWebChatTurn } from './web_history.mjs';
 import { chat, normalizeAttachments } from './chat.mjs';
 import { submitPeerAdvice, listPendingPeerAdvice, reviewPeerAdvice } from './peer_advice.mjs';
 import { summarizeToJournal } from './journals.mjs';
@@ -513,6 +513,16 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
         }
         const history = Array.isArray(body.history) ? body.history : [];
         const user = await getUserById(sql, session.userId);
+        // Threads: the page sends the thread this turn belongs to, or
+        // nothing for a fresh chat. A fresh chat starts a new thread,
+        // named from this first message; an unknown thread id (another
+        // account's, or stale) starts a new thread too — a turn never
+        // lands in someone else's thread.
+        const askedThreadId = typeof body.threadId === 'string' && body.threadId ? body.threadId : null;
+        let thread = null;
+        if (askedThreadId) thread = await getThread(sql, session.userId, askedThreadId);
+        if (!thread) thread = await createThread(sql, session.userId, message);
+        const threadId = thread.id;
         const out = await chatFn({ userId: session.userId, message, history, attachments });
         const reply = out.reply;
         // Journal in the background: the reply is already in hand, and a
@@ -528,14 +538,15 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
             names: String(user.display_name ?? '').split(/\s+/).filter(Boolean),
             summarizeFn,
           });
-          // Web chat history: save this turn for the account, in the
+          // Web chat history: save this turn into its thread, in the
           // background like the journal — a history failure must never
           // fail the chat response. Only real answers are recorded; a
           // questions turn has no reply to save.
-          recordWebChatTurn(sql, session.userId, message.trim() || '[Attached file: ' + attachments.map((a) => a.name).join(', ') + ']', reply).catch(() => {});
+          recordWebChatTurn(sql, session.userId, threadId, message.trim() || '[Attached file: ' + attachments.map((a) => a.name).join(', ') + ']', reply).catch(() => {});
         }
         sendJson(res, 200, {
           reply: out.reply,
+          threadId,
           questions: out.questions ?? null,
           sources: out.sources,
           journalUsed: out.journalUsed,
@@ -547,18 +558,34 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
         return;
       }
 
-      // --- Web chat history: GET /api/chat-history ---
-      // The signed-in account's past turns, newest 20, oldest first, so
-      // the page can pick up the conversation after a reload. History
-      // belongs to the account, never to a device — the session decides.
-      if (req.method === 'GET' && url.pathname === '/api/chat-history') {
+      // --- Threads: GET /api/chat-threads + GET /api/chat-threads/:id ---
+      // The account's past conversations, newest first, named from their
+      // first queries with a date. Opening one loads its turns into chat;
+      // the current chat window always starts empty.
+      if (req.method === 'GET' && url.pathname === '/api/chat-threads') {
         const session = await getWebSession(sql, req);
         if (!session) {
           sendJson(res, 401, { error: 'not logged in' });
           return;
         }
-        const turns = await getWebChatHistory(sql, session.userId);
-        sendJson(res, 200, { ok: true, turns });
+        const threads = await getThreads(sql, session.userId);
+        sendJson(res, 200, { ok: true, threads });
+        return;
+      }
+      if (req.method === 'GET' && url.pathname.startsWith('/api/chat-threads/')) {
+        const session = await getWebSession(sql, req);
+        if (!session) {
+          sendJson(res, 401, { error: 'not logged in' });
+          return;
+        }
+        const id = decodeURIComponent(url.pathname.slice('/api/chat-threads/'.length));
+        const thread = await getThread(sql, session.userId, id);
+        if (!thread) {
+          sendJson(res, 404, { error: 'not found' });
+          return;
+        }
+        const turns = await getThreadTurns(sql, session.userId, id);
+        sendJson(res, 200, { ok: true, thread: { id: thread.id, title: thread.title }, turns });
         return;
       }
 

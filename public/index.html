@@ -746,6 +746,7 @@
         <div class="drawer-lang" id="drawerLang" hidden><div class="seg" role="group" aria-label="Language / Idioma"><button type="button" data-lang-btn="en" class="active">EN</button><button type="button" data-lang-btn="es">ES</button></div></div>
         <nav class="drawer-nav" id="drawerNav">
           <button class="nav-item active" type="button" data-view="chat"><span class="nav-icon">💬</span><span class="nav-text"><b>Ask StreetChat</b></span></button>
+          <button class="nav-item" type="button" data-view="threads"><span class="nav-icon">🧵</span><span class="nav-text"><b>Threads</b></span></button>
           <button class="nav-item" type="button" data-view="starred"><span class="nav-icon">★</span><span class="nav-text"><b>Starred</b></span></button>
           <button class="nav-item" type="button" data-view="studio"><span class="nav-icon">✦</span><span class="nav-text"><b>Studio</b></span></button>
           <button class="nav-item" type="button" data-view="journal"><span class="nav-icon">✎</span><span class="nav-text"><b>Journal</b></span></button>
@@ -798,6 +799,13 @@
         <section class="view" id="view-starred" hidden>
           <div class="view-head"><div><h2>★ Starred Resources</h2></div><span class="pill" id="starredPill">0 starred</span></div>
           <div class="resource-list" id="resourceList"></div>
+        </section>
+
+        <!-- THREADS -->
+        <section class="view" id="view-threads" hidden>
+          <div class="view-head"><div><h2>🧵 Threads</h2></div><span class="pill" id="threadsPill">0 threads</span></div>
+          <div style="margin-top:14px"><button type="button" class="btn" id="newThreadBtn">+ New chat</button></div>
+          <div class="resource-list" id="threadsList"></div>
         </section>
 
         <!-- STUDIO -->
@@ -1048,7 +1056,6 @@
               if(data && data.ok && data.user){
                 signedIn=true;
                 needsSmsTerms = data.user.smsTermsAccepted === false;
-                seedChatHistory();
               }
             }).catch(function(){});
           }catch(e){}
@@ -1111,7 +1118,7 @@
         if(!root.getAttribute('data-theme')) root.setAttribute('data-theme','light');
         paintThemeBtn();
 
-        function goInside(){ landing.hidden=true; if(createView) createView.hidden=true; inside.hidden=false; window.scrollTo(0,0); if(signedIn){ seedChatHistory(); renderChatHistory(); } }
+        function goInside(){ landing.hidden=true; if(createView) createView.hidden=true; inside.hidden=false; window.scrollTo(0,0); }
         document.getElementById('backBtn').addEventListener('click', function(){ closeDrawer(); inside.hidden=true; if(createView) createView.hidden=true; landing.hidden=false; window.scrollTo(0,0); });
 
         var smsBtn=document.getElementById('smsBtn'), smsNote=document.getElementById('smsNote');
@@ -1119,7 +1126,7 @@
 
         /* ===== Drawer & view switching ===== */
         var drawer=document.getElementById('drawer'), backdrop=document.getElementById('drawerBackdrop'), menuBtn=document.getElementById('menuBtn');
-        var viewNames=['chat','starred','studio','journal','documents','goals','contacts','calendar','peer'];
+        var viewNames=['chat','threads','starred','studio','journal','documents','goals','contacts','calendar','peer'];
         function openDrawer(){ drawer.classList.add('open'); backdrop.classList.add('open'); drawer.setAttribute('aria-hidden','false'); menuBtn.setAttribute('aria-expanded','true'); var dl=document.getElementById('drawerLang'); if(dl) dl.hidden = !signedIn; }
         function closeDrawer(){ drawer.classList.remove('open'); backdrop.classList.remove('open'); drawer.setAttribute('aria-hidden','true'); menuBtn.setAttribute('aria-expanded','false'); }
         menuBtn.addEventListener('click', openDrawer);
@@ -1152,6 +1159,7 @@
           if(name==='documents'){ loadDocuments(); }
           if(name==='peer' && signedIn){ loadPeerModeration(); }
           if(name==='starred'){ loadStars(); }
+          if(name==='threads'){ loadThreads(); }
         }
         document.querySelectorAll('#drawerNav .nav-item').forEach(function(btn){ btn.addEventListener('click', function(){ showView(btn.getAttribute('data-view')); }); });
 
@@ -1435,40 +1443,11 @@
         function showDots(el){ if(el) el.innerHTML=DOTS_HTML; }
         function finishBotMsg(d, text, sources){ d.innerHTML=renderMd(text); if(signedIn && Array.isArray(sources) && sources.length){ var src=document.createElement('div'); src.className='src-list'; sources.slice(0,4).forEach(function(sc){ var row=document.createElement('div'); row.className='src-row'; var t=document.createElement('span'); t.textContent=sc.title||'Source'; row.appendChild(t); var st=document.createElement('button'); st.type='button'; st.className='star-btn'; st.textContent='☆'; st.setAttribute('aria-label','Star this resource'); st.addEventListener('click', function(){ starSource(sc); st.textContent='★'; st.disabled=true; }); row.appendChild(st); src.appendChild(row); }); d.appendChild(src); } d.scrollIntoView({block:'nearest'}); }
         var chatHistory=[];
-        /* ===== Saved web chat history =====
-           A signed-in account's past turns live on the server
-           (web_chat_history, newest 20 rows — the same window the page
-           keeps in memory). The page seeds them into chatHistory as soon
-           as the session is known, and renders them when chat opens —
-           oldest first, above anything new, so the conversation picks up
-           where it left off. Anonymous chat has no account, so nothing is
-           saved or loaded for it. A failed seed retries on the next entry
-           into chat. */
-        var chatHistorySeeded=false, chatHistoryRendered=false, chatHistorySeedPromise=null;
-        function renderChatHistory(){
-          if(chatHistoryRendered || !chatHistorySeeded || !chatHistory.length) return;
-          chatHistoryRendered=true;
-          var anchor=chatLog.firstChild, last=null;
-          for(var i=0; i<chatHistory.length; i++){
-            var t=chatHistory[i];
-            var d=document.createElement('div'); d.className='msg '+(t.role==='user'?'user':'bot');
-            if(t.role==='bot'){ d.innerHTML=renderMd(t.content); } else { d.textContent=t.content; }
-            chatLog.insertBefore(d, anchor);
-            last=d;
-          }
-          if(last) last.scrollIntoView({block:'nearest'});
-        }
-        function seedChatHistory(){
-          if(chatHistorySeedPromise) return chatHistorySeedPromise;
-          chatHistorySeedPromise=apiGet('/api/chat-history').then(function(r){
-            if(r.reached && r.ok && r.data && Array.isArray(r.data.turns)){
-              chatHistory=r.data.turns.slice(-20);
-              chatHistorySeeded=true;
-              renderChatHistory();
-            } else { chatHistorySeedPromise=null; }
-          }).catch(function(){ chatHistorySeedPromise=null; });
-          return chatHistorySeedPromise;
-        }
+        /* The thread the current chat window belongs to (null = a fresh
+           chat — the first message starts a new thread, named from it).
+           Opening a thread from the Threads tab sets this to that
+           thread, so follow-ups continue it. */
+        var currentThreadId=null;
         var pendingAttachments=[];
         var attachInput=document.getElementById('attachInput');
         var attachRow=document.getElementById('attachRow');
@@ -1534,10 +1513,11 @@
           var history=chatHistory.slice(-20);
           chatHistory.push({role:'user', content:shown}); if(chatHistory.length>20) chatHistory=chatHistory.slice(-20);
           var pending=addTypingMsg();
-          var payload={message:q, history:history}; if(atts.length) payload.attachments=atts;
+          var payload={message:q, history:history}; if(currentThreadId) payload.threadId=currentThreadId; if(atts.length) payload.attachments=atts;
           var path=anonMode ? '/api/chat-anon' : '/api/chat';
           function send(remaining){
             apiPost(path, payload).then(function(r){
+              if(r.reached && r.ok && r.data && r.data.threadId) currentThreadId=r.data.threadId;
               if(r.reached && r.ok && r.data && Array.isArray(r.data.questions) && r.data.questions.length){
                 // A questions block: the decider needs facts first. No
                 // model answer this turn — the block is the reply, and
@@ -1801,6 +1781,56 @@
           apiPost('/api/stars', body).then(function(r){ if(r.ok) loadStars(); });
         }
         renderStars();
+
+        /* ===== Threads =====
+           Past conversations, named from their first queries with a date.
+           The current chat window always starts empty — old turns load
+           only when a thread is opened from here. */
+        function openThread(id){
+          apiGet('/api/chat-threads/'+encodeURIComponent(id)).then(function(r){
+            if(!(r.reached && r.ok && r.data && r.data.thread)) return;
+            currentThreadId=r.data.thread.id;
+            chatHistory=[];
+            chatLog.innerHTML='';
+            (r.data.turns||[]).forEach(function(t){
+              addMsg(t.content, t.role==='user'?'user':'bot');
+              chatHistory.push({role:t.role, content:t.content});
+            });
+            if(chatHistory.length>20) chatHistory=chatHistory.slice(-20);
+            showView('chat');
+          });
+        }
+        function newThread(){
+          currentThreadId=null;
+          chatHistory=[];
+          chatLog.innerHTML='';
+          showView('chat');
+        }
+        function loadThreads(){
+          var list=document.getElementById('threadsList');
+          var pill=document.getElementById('threadsPill');
+          if(!signedIn){ if(list) list.innerHTML=''; if(pill) pill.textContent='0 threads'; return; }
+          apiGet('/api/chat-threads').then(function(r){
+            var threads=(r.reached && r.ok && r.data && Array.isArray(r.data.threads)) ? r.data.threads : [];
+            if(pill) pill.textContent=threads.length+' thread'+(threads.length===1?'':'s');
+            if(!list) return;
+            list.innerHTML='';
+            if(!threads.length){
+              var e=document.createElement('div'); e.className='empty'; e.textContent='No past chats yet — your conversations will show up here.';
+              list.appendChild(e); return;
+            }
+            threads.forEach(function(th){
+              var el=document.createElement('article'); el.className='resource'; el.style.cursor='pointer';
+              var main=document.createElement('div'); main.className='resource-main';
+              var b=document.createElement('b'); b.textContent=th.title||'Chat'; main.appendChild(b);
+              var sub=document.createElement('p'); sub.textContent=th.turns+' message'+(th.turns===1?'':'s'); main.appendChild(sub);
+              el.appendChild(main);
+              el.addEventListener('click', function(){ openThread(th.id); });
+              list.appendChild(el);
+            });
+          }).catch(function(){ if(list) list.innerHTML=''; });
+        }
+        document.getElementById('newThreadBtn').addEventListener('click', newThread);
 
         /* ===== Creative Studio ===== */
         document.querySelectorAll('[data-studio]').forEach(function(btn){

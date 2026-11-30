@@ -44,7 +44,7 @@ import { needsRetrieval } from './gate.mjs';
 import { decide, runSaves, tabInstruction } from './orchestrator.mjs';
 import { buildChatPrompt } from './prompt.mjs';
 import { getJournalContext } from './journals.mjs';
-import { getFallbackModel, getPrimaryModel, fallbackAvailable, invokeWithRetries } from './model.mjs';
+import { getFallbackModel, getPrimaryModel, getImageModel, fallbackAvailable, invokeWithRetries } from './model.mjs';
 import { getUserById } from './auth.mjs';
 import { neon } from '@neondatabase/serverless';
 import { PDFParse } from 'pdf-parse';
@@ -447,7 +447,12 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
   // TEMPORARY (Rose 2026-11-29): Ernie while the main model trains —
   // see ROUTE_ALL_TO_ERNIE in model.mjs. Featherless is bypassed,
   // not removed.
-  const model = getPrimaryModel(envObj);
+  // Photos: Ernie rejects image input (404 "No endpoints found that
+  // support image input"), so a turn carrying a photo goes to the
+  // vision-capable image model instead. Text-only turns use the
+  // primary as before.
+  const hasImage = atts.some((a) => a.kind === 'image');
+  const model = hasImage ? getImageModel(envObj) : getPrimaryModel(envObj);
 
   let user = null;
   if (userId) {
@@ -532,13 +537,25 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
   let res;
   let usedFallback = false;
   let activeMessages = messages;
+  let imageDropped = false;
   try {
     res = await invokeWithRetries(model, messages, { maxAttempts: 3 });
   } catch (err) {
-    if (!fallbackAvailable(envObj)) throw err;
-    const fallbackModel = getFallbackModel(envObj);
-    res = await invokeWithRetries(fallbackModel, activeMessages, { maxAttempts: 2 });
-    usedFallback = true;
+    if (hasImage) {
+      // The fallback (Ernie) cannot read images either — sending it the
+      // same messages would fail the same way. Answer from the words
+      // instead, and say plainly the photo could not be read (below).
+      const textMessages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts.filter((a) => a.kind !== 'image'), orchestratorNote });
+      res = await invokeWithRetries(getFallbackModel(envObj), textMessages, { maxAttempts: 2 });
+      activeMessages = textMessages;
+      usedFallback = true;
+      imageDropped = true;
+    } else {
+      if (!fallbackAvailable(envObj)) throw err;
+      const fallbackModel = getFallbackModel(envObj);
+      res = await invokeWithRetries(fallbackModel, activeMessages, { maxAttempts: 2 });
+      usedFallback = true;
+    }
   }
   let reply = replyText(res);
   let retries = 0;
@@ -551,7 +568,9 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
   if (thinkingOnly) {
     const retryModel = usedFallback
       ? getFallbackModel(envObj, { temperature: 0.7 })
-      : getPrimaryModel(envObj, { temperature: 0.7 });
+      : hasImage
+        ? getImageModel(envObj, { temperature: 0.7 })
+        : getPrimaryModel(envObj, { temperature: 0.7 });
     const retryRes = await invokeWithRetries(retryModel, activeMessages);
     const retryReply = replyText(retryRes);
     retries = 1;
@@ -570,6 +589,12 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
   if (unverifiedNumbers.length) {
     const shown = unverifiedNumbers.map((n) => n.shown).join(', ');
     reply = `${reply}\n\nHeads up: I couldn't verify this number in my sources — please double-check it before you call: ${shown}.`;
+  }
+  // The photo could not be read (the image model failed and the answer
+  // came from the words alone). Say so plainly instead of pretending
+  // the photo was seen.
+  if (imageDropped) {
+    reply = `${reply}\n\nHeads up: I couldn't read the photo you sent, so this answer is from your message only. Try sending the photo again in a bit.`;
   }
 
   return {

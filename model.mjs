@@ -93,6 +93,37 @@ export function fallbackAvailable(envOverrides) {
   return Boolean(env.OPENROUTER_API_KEY);
 }
 
+// --- Image model (OpenRouter, free, vision-capable) ----------------------
+// Ernie (the temporary primary AND the fallback) rejects image input:
+// OpenRouter answers 404 "No endpoints found that support image input"
+// (verified live 2026-11-30 — every photo upload failed that way, and the
+// person only ever saw the sorry message). So turns that carry a photo go
+// to a vision-capable free model instead. Text-only turns are untouched.
+// Default model is Nemotron 3.5 Super VL (verified live 2026-11-30: it
+// read a test photo and described it); override with OPENROUTER_IMAGE_MODEL.
+// If this model stops being free, the env var is the fix.
+export const DEFAULT_IMAGE_MODEL = 'nvidia/nemotron-3.5-super-vl:free';
+
+/**
+ * Build the LangChain chat model for turns with a photo (OpenRouter).
+ * @throws Error naming OPENROUTER_API_KEY when missing.
+ */
+export function getImageModel(envOverrides, opts = {}) {
+  const env = getEnv(envOverrides);
+  const apiKey = env.OPENROUTER_API_KEY;
+  const model = env.OPENROUTER_IMAGE_MODEL || DEFAULT_IMAGE_MODEL;
+  if (!apiKey) {
+    throw new Error('Missing env var OPENROUTER_API_KEY — set it in .env.local. No image model call can be made without it.');
+  }
+  return new ChatOpenAI({
+    apiKey,
+    model,
+    configuration: { baseURL: OPENROUTER_BASE_URL },
+    temperature: opts.temperature ?? 0.7,
+    maxTokens: opts.maxTokens ?? 2048,
+  });
+}
+
 // --- TEMPORARY primary-model bypass (Rose, 2026-11-29) --------------------
 // While the main model is being trained, ALL chat traffic goes to Ernie
 // (the OpenRouter fallback model). Featherless is bypassed, NOT removed:

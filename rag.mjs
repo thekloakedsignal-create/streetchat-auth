@@ -322,6 +322,30 @@ export const MONEY_GUARANTEES = [
   },
 ];
 
+// Entry-point guarantee for immediate shelter in Anaheim / Santa Ana
+// (Rose, 2026-11-29 — the root fix for the model leading with 211):
+// nothing in the code or the retrieved chunks ever tells the model to
+// say 211 — the generic model says it on its own, because the retrieved
+// context gives it no stronger first step to lead with. No City Net
+// chunk ranks into the top-k for a shelter query,
+// so the model never SEES the entry point as evidence — only as a
+// one-line instruction it can hedge. Same pattern as the hotline and
+// money guarantees: when the query is an immediate-shelter need in
+// Anaheim or Santa Ana and no City Net chunk is in the top-k, look the
+// closest City Net chunk up directly and put it FIRST, so the model
+// answers from a concrete first step instead of its own default.
+// The 211 pages stay in the database, untouched, for the information
+// they carry — nothing here demotes or removes them.
+export const CITY_NET_GUARANTEE = {
+  id: 'city-net',
+  label: 'City Net entry point',
+  limit: 1,
+  patterns: [/\bshelter(s)?\b/i, /place to (sleep|stay)/i, /emergency housing/i, /\bhomeless shelter\b/i],
+  cities: [/\banaheim\b/i, /\bsanta ana\b/i],
+  present: (c) => /city net/i.test(c.title ?? ''),
+  where: `d.title ILIKE '%city net%'`,
+};
+
 /**
  * Diversify a scored (already ordered) candidate list by category: the
  * best chunk per distinct category first (in score order), then fill the
@@ -651,6 +675,50 @@ export async function retrieveRag({ query, topK = DEFAULT_TOP_K, threshold = DEF
         });
         moneyGuaranteed.push(g.id);
       }
+    }
+  }
+
+  // City Net entry-point guarantee (see CITY_NET_GUARANTEE): for an
+  // immediate-shelter need in Anaheim or Santa Ana, the closest City
+  // Net chunk must be the FIRST thing the model reads — the entry
+  // point is evidence in the retrieved info, not just an instruction.
+  const cityNetNeed =
+    CITY_NET_GUARANTEE.patterns.some((re) => re.test(query)) &&
+    CITY_NET_GUARANTEE.cities.some((re) => re.test(query));
+  if (cityNetNeed && !chunks.some(CITY_NET_GUARANTEE.present)) {
+    const found = await sql.query(
+      `SELECT c.id AS chunk_id, c.document_id, d.source_url, d.title, d.category,
+              c.chunk_index, c.text, c.metadata, 1 - (c.embedding <=> $1::vector) AS similarity
+       FROM chunks c JOIN documents d ON d.id = c.document_id
+       WHERE c.embedding IS NOT NULL AND ${CITY_NET_GUARANTEE.where}
+       ORDER BY c.embedding <=> $1::vector LIMIT ${CITY_NET_GUARANTEE.limit}`,
+      [vecStr],
+    );
+    for (const f of found) {
+      if (chunks.some((c) => c.chunkId === f.chunk_id)) continue;
+      const fMeta = f.metadata ?? {};
+      chunks.unshift({
+        chunkId: f.chunk_id,
+        documentId: f.document_id,
+        sourceUrl: f.source_url,
+        title: f.title,
+        category: f.category,
+        chunkIndex: f.chunk_index,
+        text: f.text,
+        similarity: Number(f.similarity),
+        adjustedSimilarity: Number(f.similarity) + 0.1,
+        boosted: true,
+        hotline: false,
+        freeNaloxone: false,
+        moneyBoosted: false,
+        entryPoint: true,
+        costTier: fMeta.cost_tier ?? 'unknown',
+        noIdNeeded: fMeta.no_id_needed === true,
+        noInsuranceNeeded: fMeta.no_insurance_needed === true,
+        walkIn: fMeta.walk_in === true,
+        streetBoosted: false,
+        paidFallback: false,
+      });
     }
   }
 

@@ -23,15 +23,22 @@ CREATE TABLE IF NOT EXISTS sms_conversations (
 -- was already said. The web passes history from the client; SMS has no
 -- client to do that, so the server keeps it. Only real chat turns are
 -- recorded — commands and login-flow messages are not. History is
--- message text only, keyed by phone number, never a phrase. Kept to the
--- newest 6 turns per number (the decider and the prompt only use the
--- last 6); LOGOUT clears it.
+-- message text only, never a phrase.
+-- ISOLATION (the thing that matters): a thread belongs to an account.
+-- Logged-in turns are keyed by user_id, so one account's thread never
+-- shows in another account's thread, on any phone. Guest turns have
+-- user_id NULL and are keyed by phone number — a guest thread is the
+-- phone's, and never mixes with any account's thread. Kept to the newest
+-- 6 turns per thread (the decider and the prompt only use the last 6).
 CREATE TABLE IF NOT EXISTS sms_history (
     id SERIAL PRIMARY KEY,
     phone_number TEXT NOT NULL,
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
     role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
     content TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS sms_history_phone_created_idx
   ON sms_history (phone_number, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS sms_history_user_created_idx
+  ON sms_history (user_id, created_at DESC, id DESC);

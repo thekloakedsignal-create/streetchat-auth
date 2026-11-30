@@ -97,7 +97,9 @@ export function createTextbeeClient({ apiKey, deviceId = null }) {
 // A text thread keeps its own history (sms_history, newest 6 turns), so the
 // decider and the model see what was already said — the same history the
 // web client passes. Without it, every text is judged alone and the system
-// re-asks questions the person already answered.
+// re-asks questions the person already answered. A thread belongs to an
+// account: logged-in history is keyed by user_id, guest history by phone
+// with user_id NULL, so one account's thread never shows in another's.
 
 function normName(s) {
   return String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -187,38 +189,54 @@ function isFirstGuestText(convo) {
 }
 
 // --- SMS conversation history (sms_history) ---
-// The newest 6 turns (user + assistant) for one number, oldest first, in
+// The newest 6 turns (user + assistant) for one thread, oldest first, in
 // the [{ role, content }] shape chat() takes. Only real chat turns are
 // recorded: commands and login-flow messages are not part of the
 // conversation the model needs to see.
+// A thread belongs to an account: logged-in turns are keyed by user_id,
+// so one account's thread never shows in another account's thread, on
+// any phone. Guest turns have user_id NULL and are keyed by phone number,
+// so a guest thread never mixes with any account's thread. The scope is
+// the isolation — LOGOUT deletes nothing, because the next account (or
+// guest) on the same phone simply queries a different scope.
 const SMS_HISTORY_TURNS = 6;
 
-async function getSmsHistory(sql, phone) {
-  const rows = await sql`
-    SELECT role, content FROM sms_history
-    WHERE phone_number = ${phone}
-    ORDER BY created_at DESC, id DESC
-    LIMIT ${SMS_HISTORY_TURNS * 2}`;
+async function getSmsHistory(sql, phone, userId) {
+  const rows = userId
+    ? await sql`
+        SELECT role, content FROM sms_history
+        WHERE user_id = ${userId}
+        ORDER BY created_at DESC, id DESC
+        LIMIT ${SMS_HISTORY_TURNS * 2}`
+    : await sql`
+        SELECT role, content FROM sms_history
+        WHERE user_id IS NULL AND phone_number = ${phone}
+        ORDER BY created_at DESC, id DESC
+        LIMIT ${SMS_HISTORY_TURNS * 2}`;
   return rows.reverse().map((r) => ({ role: r.role, content: r.content }));
 }
 
-async function recordSmsTurn(sql, phone, userText, assistantText) {
+async function recordSmsTurn(sql, phone, userId, userText, assistantText) {
   await sql`
-    INSERT INTO sms_history (phone_number, role, content)
-    VALUES (${phone}, 'user', ${userText})`;
+    INSERT INTO sms_history (phone_number, user_id, role, content)
+    VALUES (${phone}, ${userId}, 'user', ${userText})`;
   await sql`
-    INSERT INTO sms_history (phone_number, role, content)
-    VALUES (${phone}, 'assistant', ${assistantText})`;
-  // Keep only the newest 6 turns for this number.
-  await sql`
-    DELETE FROM sms_history WHERE phone_number = ${phone}
-      AND id NOT IN (
-        SELECT id FROM sms_history WHERE phone_number = ${phone}
-        ORDER BY created_at DESC, id DESC LIMIT ${SMS_HISTORY_TURNS * 2})`;
-}
-
-async function clearSmsHistory(sql, phone) {
-  await sql`DELETE FROM sms_history WHERE phone_number = ${phone}`;
+    INSERT INTO sms_history (phone_number, user_id, role, content)
+    VALUES (${phone}, ${userId}, 'assistant', ${assistantText})`;
+  // Keep only the newest 6 turns for this thread.
+  if (userId) {
+    await sql`
+      DELETE FROM sms_history WHERE user_id = ${userId}
+        AND id NOT IN (
+          SELECT id FROM sms_history WHERE user_id = ${userId}
+          ORDER BY created_at DESC, id DESC LIMIT ${SMS_HISTORY_TURNS * 2})`;
+  } else {
+    await sql`
+      DELETE FROM sms_history WHERE user_id IS NULL AND phone_number = ${phone}
+        AND id NOT IN (
+          SELECT id FROM sms_history WHERE user_id IS NULL AND phone_number = ${phone}
+          ORDER BY created_at DESC, id DESC LIMIT ${SMS_HISTORY_TURNS * 2})`;
+  }
 }
 
 /**
@@ -253,7 +271,6 @@ export async function handleIncomingSms(sql, { sender, text }, opts = {}) {
     if (command === 'LOGOUT') {
       await revokeSessionById(sql, session.session.id);
       await clearConversation(sql, phone);
-      await clearSmsHistory(sql, phone);
       logEvent('sms_logout', phone, { ok: true });
       return { phone, reply: SMS_LOGGED_OUT };
     }
@@ -267,7 +284,7 @@ export async function handleIncomingSms(sql, { sender, text }, opts = {}) {
     }
     logEvent('sms_message_while_logged_in', phone, {});
     try {
-      const history = await getSmsHistory(sql, phone);
+      const history = await getSmsHistory(sql, phone, session.session.userId);
       const out = await chatFn({ userId: session.session.userId, message: body, history });
       // A questions turn: the block goes out as plain text, no model
       // reply. The person's answers inform the next search.
@@ -275,7 +292,7 @@ export async function handleIncomingSms(sql, { sender, text }, opts = {}) {
       const reply = questions.length
         ? questions.map((q, i) => `${i + 1}. ${q}`).join('\n')
         : (out?.reply ?? '');
-      if (reply) await recordSmsTurn(sql, phone, body, reply);
+      if (reply) await recordSmsTurn(sql, phone, session.session.userId, body, reply);
       return {
         phone,
         reply,
@@ -349,7 +366,7 @@ export async function handleIncomingSms(sql, { sender, text }, opts = {}) {
   const firstText = isFirstGuestText(convo);
   logEvent(firstText ? 'sms_guest_first' : 'sms_guest_message', phone, {});
   try {
-    const history = await getSmsHistory(sql, phone);
+    const history = await getSmsHistory(sql, phone, null);
     const out = await chatFn({ userId: null, message: body, history });
     // A questions turn: the block goes out as plain text, no model reply.
     // The person's answers inform the next search.
@@ -360,7 +377,7 @@ export async function handleIncomingSms(sql, { sender, text }, opts = {}) {
     const bareReply = reply;
     if (firstText && reply) reply = `${SMS_GUEST_INTRO}\n\n${reply}`;
     await setConversation(sql, phone, 'guest', null);
-    if (bareReply) await recordSmsTurn(sql, phone, body, bareReply);
+    if (bareReply) await recordSmsTurn(sql, phone, null, body, bareReply);
     return {
       phone,
       reply,

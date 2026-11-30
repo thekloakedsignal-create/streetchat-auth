@@ -1,4 +1,5 @@
-// journals.mjs — StreetChat's dual autobiographical journals.
+// journals.mjs — StreetChat's dual autobiographical journals, plus the
+// person's own diary.
 //
 // Two channels, one table (journal_entries):
 //   personal: user_id = a user's UUID. The model's own journal of that
@@ -12,6 +13,22 @@
 //             details. The writer refuses to put personal data in the
 //             general journal, and the guard is checked in code before
 //             anything is written.
+//
+// And one authorship split (the `source` column) that decides what the
+// person SEES:
+//   source = 'model' (default): written by the AI — its own journal about
+//             the person (conversation summaries, facts it was asked to
+//             remember). This is the model's memory. It is NEVER shown in
+//             the person's Journal tab.
+//   source = 'user': written by the person themself — a Journal-tab entry
+//             (words, a photo) or an Art Studio item they saved to their
+//             journal. The Journal tab shows ONLY source='user'.
+//
+// An entry may also carry media (media_kind + media_url): a photo the
+// person uploaded in the Journal, or an Art Studio item saved to the
+// journal. media_url is a data URL (image/audio, up to 5 MB) or a remote
+// URL (video). Media-only entries carry no text and are not embedded —
+// the embedding model must never be fed a data URL.
 //
 // Retrieval (getJournalContext) returns the most relevant recent entries
 // from BOTH channels, labeled by channel, for the prompt builder.
@@ -29,6 +46,26 @@ import { getPrimaryModel, invokeWithRetries } from './model.mjs';
 
 export const ENTRY_TYPES = ['session', 'learning', 'preference', 'milestone'];
 export const MAX_ENTRY_CHARS = 2000;
+
+// Who wrote the entry: 'user' (the person themself) or 'model' (the AI's
+// own journal about them). The Journal tab shows only 'user'.
+export const SOURCES = ['user', 'model'];
+// Media kinds an entry may carry (a Journal photo upload, or an Art
+// Studio item saved to the journal).
+export const MEDIA_KINDS = ['image', 'audio', 'video'];
+// Data-URL media is stored as base64 text; 5 MB decoded is the cap.
+export const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Estimated decoded byte size of a media URL: for a data URL, the base64
+ * payload decoded (~3/4 of its length); 0 for a remote URL (no bytes
+ * stored). Used to enforce MAX_MEDIA_BYTES before anything is written.
+ */
+export function mediaBytes(mediaUrl) {
+  if (typeof mediaUrl !== 'string' || !mediaUrl.startsWith('data:')) return 0;
+  const b64 = mediaUrl.split(',')[1] || '';
+  return Math.ceil(b64.length * 3 / 4);
+}
 
 function getEnv(overrides) {
   return { ...loadEnv(), ...(overrides ?? {}) };
@@ -77,22 +114,38 @@ export function containsPersonalData(text, names = []) {
  * @param {string|null} opts.userId - UUID for the personal journal, null for general
  * @param {string} opts.entryText - plain readable prose, first person, a few sentences
  * @param {string} [opts.entryType='session'] - session | learning | preference | milestone
- * @returns {Promise<{id, userId, entryType, createdAt}>}
+ * @param {string} [opts.source='model'] - 'user' (the person wrote/saved it) or 'model' (the AI wrote it)
+ * @param {string|null} [opts.mediaKind] - 'image' | 'audio' | 'video', when the entry carries media
+ * @param {string|null} [opts.mediaUrl] - data URL (image/audio) or remote URL (video)
+ * @returns {Promise<{id, userId, entryType, source, mediaKind, mediaUrl, createdAt}>}
  */
-export async function writeJournalEntry({ userId = null, entryText, entryType = 'session', env = null } = {}) {
-  if (!entryText || !String(entryText).trim()) throw new Error('writeJournalEntry: entryText is required.');
+export async function writeJournalEntry({ userId = null, entryText, entryType = 'session', source = 'model', mediaKind = null, mediaUrl = null, env = null } = {}) {
+  const text = String(entryText ?? '').trim().slice(0, MAX_ENTRY_CHARS);
+  if (!text && !mediaUrl) throw new Error('writeJournalEntry: entryText or media is required.');
   if (!ENTRY_TYPES.includes(entryType)) throw new Error(`writeJournalEntry: entryType must be one of ${ENTRY_TYPES.join(', ')}.`);
-  const text = String(entryText).trim().slice(0, MAX_ENTRY_CHARS);
+  if (!SOURCES.includes(source)) throw new Error(`writeJournalEntry: source must be one of ${SOURCES.join(', ')}.`);
+  if (mediaKind !== null && !MEDIA_KINDS.includes(mediaKind)) throw new Error(`writeJournalEntry: mediaKind must be one of ${MEDIA_KINDS.join(', ')}.`);
+  if (mediaUrl !== null && mediaUrl !== undefined && typeof mediaUrl !== 'string') throw new Error('writeJournalEntry: mediaUrl must be a string.');
+  if (mediaUrl) {
+    const isData = mediaUrl.startsWith('data:');
+    const isRemote = /^https?:\/\//.test(mediaUrl);
+    if (!isData && !isRemote) throw new Error('writeJournalEntry: mediaUrl must be a data URL or an http(s) URL.');
+    if (mediaBytes(mediaUrl) > MAX_MEDIA_BYTES) throw new Error('writeJournalEntry: media is too large (5 MB max).');
+  }
+  if (mediaKind && !mediaUrl) throw new Error('writeJournalEntry: mediaKind needs mediaUrl.');
   const envObj = getEnv(env);
-  const vec = await embedText(text, envObj);
+  // Media-only entries have no text to embed — and a data URL must never
+  // be fed to the embedding model. Their embedding stays NULL, so the
+  // journal search (which requires a non-NULL embedding) skips them.
+  const vec = text ? await embedText(text, envObj) : null;
   const sql = getSql(envObj);
   const rows = await sql.query(
-    `INSERT INTO journal_entries (user_id, entry_text, entry_type, embedding)
-     VALUES ($1, $2, $3, $4::vector) RETURNING id, user_id, entry_type, created_at`,
-    [userId, text, entryType, vecString(vec)],
+    `INSERT INTO journal_entries (user_id, entry_text, entry_type, source, media_kind, media_url, embedding)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::vector) RETURNING id, user_id, entry_type, source, media_kind, media_url, created_at`,
+    [userId, text, entryType, source, mediaKind, mediaUrl, vec ? vecString(vec) : null],
   );
   const r = rows[0];
-  return { id: r.id, userId: r.user_id, entryType: r.entry_type, createdAt: r.created_at };
+  return { id: r.id, userId: r.user_id, entryType: r.entry_type, source: r.source, mediaKind: r.media_kind, mediaUrl: r.media_url, createdAt: r.created_at };
 }
 
 // --- Summarizer ------------------------------------------------------------

@@ -27,8 +27,11 @@
 //   POST https://openrouter.ai/api/v1/chat/completions
 //   {model: 'google/lyria-3-pro-preview', messages, modalities:
 //   ["text","audio"], audio: {format: "pcm16"}, stream: true} — audio
-//   arrives as base64 pcm16 in delta.audio.data per SSE chunk; the code
-//   wraps it in a WAV header (48kHz stereo). Full-length song, $0.08/song.
+//   arrives as base64 in delta.audio.data per SSE chunk. Lyria's payload
+//   is MP3 (Google's docs), so the code sniffs the bytes: MP3 is served
+//   as-is (audio/mpeg); only true pcm16 is wrapped in a WAV header
+//   (48kHz stereo). Wrapping MP3 as WAV played back as noise (2026-11-30).
+//   Full-length song, $0.08/song.
 //   Docs: https://openrouter.ai/docs/guides/overview/multimodal/audio
 // - Video: PRIMARY is HeyGen video-1 on OpenRouter (Rose's pick,
 //   2026-11-27), via the dedicated async Video API:
@@ -466,12 +469,26 @@ export async function generateImage({ sql, userId, prompt, width = 1024, height 
 // usage recorded only on success.
 // OpenRouter's audio-output contract (docs, 2026-11-28): Chat Completions
 // with modalities ["text","audio"] and stream:true; audio arrives as
-// base64 pcm16 in delta.audio.data per SSE chunk, transcript in
-// delta.audio.transcript. Lyria makes 48kHz stereo audio, so the WAV
-// header is 48000 Hz / 2 channels / 16-bit. A plain non-streaming JSON
-// completion is also accepted if the gateway returns one — the audio is
-// then in message.audio.data.
+// base64 in delta.audio.data per SSE chunk, transcript in
+// delta.audio.transcript. Lyria's payload is MP3 — Google's docs say Lyria
+// 3 Pro outputs MP3 ("By default, the Lyria 3.5 models generate audio in
+// MP3 format"), so the bytes are sniffed below: MP3 is served as-is
+// (audio/mpeg); anything else is treated as pcm16 and wrapped in a WAV
+// header (48000 Hz / 2 channels / 16-bit). Wrapping MP3 bytes as WAV is
+// what made a song play back as noise (2026-11-30). A plain non-streaming
+// JSON completion is also accepted if the gateway returns one — the audio
+// is then in message.audio.data.
 // ---------------------------------------------------------------------------
+
+// True when a buffer looks like MP3: an ID3 tag, or an MPEG frame sync
+// (0xFF followed by a byte whose top 3 bits are set). Used to tell Lyria's
+// MP3 payload apart from raw pcm16 before deciding how to serve it.
+function isMp3(buf) {
+  if (!buf || buf.length < 3) return false;
+  if (buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) return true; // "ID3"
+  if (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) return true; // frame sync
+  return false;
+}
 
 // Wrap raw 16-bit PCM in a WAV header so a plain <audio> element plays it.
 function pcm16ToWav(pcm, { sampleRate = 48000, channels = 2 } = {}) {
@@ -547,9 +564,13 @@ export async function generateSong({ sql, userId, prompt, env, fetchFn }) {
   if (!pcmParts.length) {
     throw new Error('Lyria returned no audio.');
   }
-  const audio = pcm16ToWav(Buffer.concat(pcmParts));
+  const raw = Buffer.concat(pcmParts);
+  // Lyria's payload is MP3: serve it as-is. Only true pcm16 gets the WAV
+  // wrap — wrapping MP3 bytes as WAV plays back as noise.
+  const audio = isMp3(raw) ? raw : pcm16ToWav(raw);
+  const outType = isMp3(raw) ? 'audio/mpeg' : 'audio/wav';
   await recordUsage(sql, { userId, kind: 'music' });
-  return { audio, contentType: 'audio/wav', lyrics, model: OPENROUTER_MUSIC_MODEL };
+  return { audio, contentType: outType, lyrics, model: OPENROUTER_MUSIC_MODEL };
 }
 
 // ---------------------------------------------------------------------------

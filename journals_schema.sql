@@ -1,8 +1,17 @@
--- StreetChat dual autobiographical journals.
+-- StreetChat dual autobiographical journals, plus the person's own diary.
 --
--- Two channels in one table:
+-- Two channels in one table (the model's memory):
 --   user_id = a user's UUID  -> that person's personal journal
 --   user_id IS NULL          -> the general-knowledge journal
+--
+-- And one authorship split that decides what the person SEES:
+--   source = 'model' -> written by the AI (its own journal about the
+--             person: conversation summaries, facts it was asked to
+--             remember). This is the model's memory. It is NEVER shown in
+--             the person's Journal tab.
+--   source = 'user'  -> written by the person themself: a Journal-tab
+--             entry (words, a photo), or an Art Studio item they saved to
+--             their journal. The Journal tab shows ONLY source='user'.
 --
 -- Entries are written by the model, in readable plain language, first
 -- person, a few sentences — so the person can read their own journal.
@@ -27,6 +36,15 @@ CREATE TABLE IF NOT EXISTS journal_entries (
     -- own experience: what happened, what it learned, what matters.
     entry_text TEXT NOT NULL,
     entry_type TEXT NOT NULL CHECK (entry_type IN ('session', 'learning', 'preference', 'milestone')),
+    -- 'user' = the person wrote/saved it; 'model' = the AI wrote it about
+    -- them. The Journal tab shows only 'user'. Defaults to 'model' so the
+    -- AI's existing entries never appear in anyone's diary.
+    source TEXT NOT NULL DEFAULT 'model' CHECK (source IN ('user', 'model')),
+    -- Optional media saved with the entry: a photo the person uploaded in
+    -- the Journal, or an Art Studio item saved to the journal. media_url is
+    -- a data URL (image/audio, up to 5 MB) or a remote URL (video).
+    media_kind TEXT CHECK (media_kind IN ('image', 'audio', 'video')),
+    media_url TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     embedding vector(1024)
 );

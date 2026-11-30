@@ -865,6 +865,7 @@
           <div class="card"><h3>New entry</h3>
             <form class="form-stack" id="journalForm">
               <div><label for="journalText">Today…</label><textarea id="journalText" placeholder="What happened, what matters, what you want to remember…"></textarea></div>
+              <div><label for="journalPhoto">Add a photo (optional)</label><input type="file" id="journalPhoto" accept="image/*"></div>
               <div class="row"><div class="auto"><button class="btn" type="submit">Save entry</button></div></div>
               <p class="form-note" id="journalNote" role="status"></p>
             </form>
@@ -1852,10 +1853,30 @@
             ['image','music','video'].forEach(function(k){ document.getElementById('studio-'+k).hidden = (k!==btn.getAttribute('data-studio')); });
           });
         });
-        document.getElementById('imageForm').addEventListener('submit', function(e){ e.preventDefault(); var p=document.getElementById('imagePrompt').value.trim(); if(!p)return; var note=document.getElementById('imageNote'); note.textContent=(currentLang==='es'?'Haciendo tu imagen…':'Making your image…'); apiPost('/api/media/image',{prompt:p}).then(function(r){ if(r.reached && r.ok && r.data && r.data.imageBase64){ var ul=document.getElementById('imageQueue'); var li=document.createElement('li'); var img=document.createElement('img'); img.src='data:'+(r.data.contentType||'image/png')+';base64,'+r.data.imageBase64; img.alt=p; img.style.width='100%'; img.style.display='block'; li.appendChild(img); var s=document.createElement('div'); s.textContent=p; li.appendChild(s); ul.prepend(li); note.textContent=''; li.scrollIntoView({block:'nearest'}); } else if(r.reached && r.ok && r.data && r.data.url){ var ul2=document.getElementById('imageQueue'); var li2=document.createElement('li'); var img2=document.createElement('img'); img2.src=r.data.url; img2.alt=p; img2.style.width='100%'; img2.style.display='block'; li2.appendChild(img2); var s2=document.createElement('div'); s2.textContent=p; li2.appendChild(s2); ul2.prepend(li2); note.textContent=''; li2.scrollIntoView({block:'nearest'}); } else { note.textContent=(currentLang==='es'?'No se pudo hacer la imagen ahora mismo. Inténtalo de nuevo.':'Could not make the image right now. Try again.'); } }); this.reset(); });
+        /* "Save to journal" on each Art Studio item: stores the generated
+           image, song or video in the person's own journal (POST
+           /api/journal), so it appears in the Journal tab. The button is a
+           real save, not a label. Music is saved from its base64 (the blob
+           URL used for playback is not storable); video is saved as its
+           signed result URL, which may expire. */
+        function studioMediaBytes(u){ if(!u || u.indexOf('data:')!==0) return 0; var b64=(u.split(',')[1]||''); return Math.ceil(b64.length*3/4); }
+        function addStudioSaveBtn(li, kind, mediaUrl, prompt, noteEl){
+          var b=document.createElement('button'); b.type='button'; b.className='btn'; b.textContent=(currentLang==='es'?'Guardar en el diario':'Save to journal');
+          b.addEventListener('click', function(){
+            if(b.disabled) return;
+            if(studioMediaBytes(mediaUrl) > 5*1024*1024){ if(noteEl) noteEl.textContent=(currentLang==='es'?'Ese archivo es demasiado grande para guardarlo (máx. 5 MB).':'That file is too large to save (5 MB max).'); return; }
+            b.disabled=true; b.textContent=(currentLang==='es'?'Guardando…':'Saving…');
+            apiPost('/api/journal', {entryText:prompt, mediaKind:kind, mediaUrl:mediaUrl}).then(function(r){
+              if(r.reached && r.ok){ b.textContent=(currentLang==='es'?'Guardado en el diario ✓':'Saved to journal ✓'); }
+              else { b.disabled=false; b.textContent=(currentLang==='es'?'Guardar en el diario':'Save to journal'); if(noteEl) noteEl.textContent=(currentLang==='es'?'No se pudo guardar en el diario. Inténtalo de nuevo.':'Could not save to your journal. Try again.'); }
+            });
+          });
+          li.appendChild(b);
+        }
+        document.getElementById('imageForm').addEventListener('submit', function(e){ e.preventDefault(); var p=document.getElementById('imagePrompt').value.trim(); if(!p)return; var note=document.getElementById('imageNote'); note.textContent=(currentLang==='es'?'Haciendo tu imagen…':'Making your image…'); apiPost('/api/media/image',{prompt:p}).then(function(r){ if(r.reached && r.ok && r.data && r.data.imageBase64){ var ul=document.getElementById('imageQueue'); var li=document.createElement('li'); var img=document.createElement('img'); img.src='data:'+(r.data.contentType||'image/png')+';base64,'+r.data.imageBase64; img.alt=p; img.style.width='100%'; img.style.display='block'; li.appendChild(img); var s=document.createElement('div'); s.textContent=p; li.appendChild(s); ul.prepend(li); addStudioSaveBtn(li, 'image', img.src, p, note); note.textContent=''; li.scrollIntoView({block:'nearest'}); } else if(r.reached && r.ok && r.data && r.data.url){ var ul2=document.getElementById('imageQueue'); var li2=document.createElement('li'); var img2=document.createElement('img'); img2.src=r.data.url; img2.alt=p; img2.style.width='100%'; img2.style.display='block'; li2.appendChild(img2); var s2=document.createElement('div'); s2.textContent=p; li2.appendChild(s2); ul2.prepend(li2); addStudioSaveBtn(li2, 'image', r.data.url, p, note); note.textContent=''; li2.scrollIntoView({block:'nearest'}); } else { note.textContent=(currentLang==='es'?'No se pudo hacer la imagen ahora mismo. Inténtalo de nuevo.':'Could not make the image right now. Try again.'); } }); this.reset(); });
         function b64ToBlobUrl(b64, type){ var bin=atob(b64); var bytes=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i); return URL.createObjectURL(new Blob([bytes], {type:type})); }
-        document.getElementById('musicForm').addEventListener('submit', function(e){ e.preventDefault(); var p=document.getElementById('musicPrompt').value.trim(); if(!p)return; var note=document.getElementById('musicNote'); note.textContent=(currentLang==='es'?'Haciendo tu canción…':'Making your song…'); apiPost('/api/media/music',{prompt:p}).then(function(r){ if(r.reached && r.ok && r.data && r.data.audioBase64){ var ul=document.getElementById('musicQueue'); var li=document.createElement('li'); var a=document.createElement('audio'); a.controls=true; a.src=b64ToBlobUrl(r.data.audioBase64, r.data.contentType||'audio/wav'); a.style.width='100%'; a.style.display='block'; li.appendChild(a); var s=document.createElement('div'); s.textContent=p; li.appendChild(s); ul.prepend(li); note.textContent=''; li.scrollIntoView({block:'nearest'}); } else { note.textContent=(currentLang==='es'?'No se pudo hacer la canción ahora mismo. Inténtalo de nuevo.':'Could not make the song right now. Try again.'); } }); this.reset(); });
-        document.getElementById('videoForm').addEventListener('submit', function(e){ e.preventDefault(); var p=document.getElementById('videoPrompt').value.trim(); if(!p)return; var note=document.getElementById('videoNote'); note.textContent=(currentLang==='es'?'Haciendo tu video…':'Making your video…'); apiPost('/api/media/video',{prompt:p}).then(function(r){ if(!(r.reached && r.ok && r.data && r.data.jobId)){ note.textContent=(currentLang==='es'?'No se pudo hacer el video ahora mismo. Inténtalo de nuevo.':'Could not make the video right now. Try again.'); return; } var jobId=r.data.jobId; var tries=0; var timer=setInterval(function(){ tries++; apiGet('/api/media/video/'+encodeURIComponent(jobId)).then(function(j){ if(!(j.reached && j.ok && j.data)){ clearInterval(timer); note.textContent=(currentLang==='es'?'No se pudo hacer el video ahora mismo. Inténtalo de nuevo.':'Could not make the video right now. Try again.'); return; } var st=j.data.status; if(st==='done' && j.data.result_url){ clearInterval(timer); var ul=document.getElementById('videoQueue'); var li=document.createElement('li'); var v=document.createElement('video'); v.src=j.data.result_url; v.controls=true; v.style.width='100%'; v.style.display='block'; li.appendChild(v); var s=document.createElement('div'); s.textContent=p; li.appendChild(s); ul.prepend(li); note.textContent=''; li.scrollIntoView({block:'nearest'}); } else if(st==='failed'){ clearInterval(timer); note.textContent=(currentLang==='es'?'No se pudo hacer el video ahora mismo. Inténtalo de nuevo.':'Could not make the video right now. Try again.'); } else if(tries>=40){ clearInterval(timer); note.textContent=(currentLang==='es'?'Sigue en proceso — vuelve en un momento.':'Still working on it — check back in a bit.'); } }); }, 5000); }); this.reset(); });
+        document.getElementById('musicForm').addEventListener('submit', function(e){ e.preventDefault(); var p=document.getElementById('musicPrompt').value.trim(); if(!p)return; var note=document.getElementById('musicNote'); note.textContent=(currentLang==='es'?'Haciendo tu canción…':'Making your song…'); apiPost('/api/media/music',{prompt:p}).then(function(r){ if(r.reached && r.ok && r.data && r.data.audioBase64){ var ul=document.getElementById('musicQueue'); var li=document.createElement('li'); var a=document.createElement('audio'); a.controls=true; a.src=b64ToBlobUrl(r.data.audioBase64, r.data.contentType||'audio/wav'); a.style.width='100%'; a.style.display='block'; li.appendChild(a); var s=document.createElement('div'); s.textContent=p; li.appendChild(s); ul.prepend(li); addStudioSaveBtn(li, 'audio', 'data:'+(r.data.contentType||'audio/wav')+';base64,'+r.data.audioBase64, p, note); note.textContent=''; li.scrollIntoView({block:'nearest'}); } else { note.textContent=(currentLang==='es'?'No se pudo hacer la canción ahora mismo. Inténtalo de nuevo.':'Could not make the song right now. Try again.'); } }); this.reset(); });
+        document.getElementById('videoForm').addEventListener('submit', function(e){ e.preventDefault(); var p=document.getElementById('videoPrompt').value.trim(); if(!p)return; var note=document.getElementById('videoNote'); note.textContent=(currentLang==='es'?'Haciendo tu video…':'Making your video…'); apiPost('/api/media/video',{prompt:p}).then(function(r){ if(!(r.reached && r.ok && r.data && r.data.jobId)){ note.textContent=(currentLang==='es'?'No se pudo hacer el video ahora mismo. Inténtalo de nuevo.':'Could not make the video right now. Try again.'); return; } var jobId=r.data.jobId; var tries=0; var timer=setInterval(function(){ tries++; apiGet('/api/media/video/'+encodeURIComponent(jobId)).then(function(j){ if(!(j.reached && j.ok && j.data)){ clearInterval(timer); note.textContent=(currentLang==='es'?'No se pudo hacer el video ahora mismo. Inténtalo de nuevo.':'Could not make the video right now. Try again.'); return; } var st=j.data.status; if(st==='done' && j.data.result_url){ clearInterval(timer); var ul=document.getElementById('videoQueue'); var li=document.createElement('li'); var v=document.createElement('video'); v.src=j.data.result_url; v.controls=true; v.style.width='100%'; v.style.display='block'; li.appendChild(v); var s=document.createElement('div'); s.textContent=p; li.appendChild(s); ul.prepend(li); addStudioSaveBtn(li, 'video', j.data.result_url, p, note); note.textContent=''; li.scrollIntoView({block:'nearest'}); } else if(st==='failed'){ clearInterval(timer); note.textContent=(currentLang==='es'?'No se pudo hacer el video ahora mismo. Inténtalo de nuevo.':'Could not make the video right now. Try again.'); } else if(tries>=40){ clearInterval(timer); note.textContent=(currentLang==='es'?'Sigue en proceso — vuelve en un momento.':'Still working on it — check back in a bit.'); } }); }, 5000); }); this.reset(); });
         document.getElementById('speakBtn').addEventListener('click', function(){ speakText(SAMPLE[currentLang]); });
         document.getElementById('stopSpeakBtn').addEventListener('click', function(){ stopSpeech(); });
 
@@ -1871,8 +1892,12 @@
           journalEntries.forEach(function(en){
             var d=document.createElement('article'); d.className='entry';
             var t=document.createElement('time'); t.textContent=journalWhen(en.createdAt);
-            var p=document.createElement('p'); p.textContent=en.entryText;
-            d.appendChild(t); d.appendChild(p); list.appendChild(d);
+            d.appendChild(t);
+            if(en.mediaKind==='image' && en.mediaUrl){ var img=document.createElement('img'); img.src=en.mediaUrl; img.alt=en.entryText||'Journal photo'; img.style.width='100%'; img.style.display='block'; d.appendChild(img); }
+            else if(en.mediaKind==='audio' && en.mediaUrl){ var au=document.createElement('audio'); au.controls=true; au.src=en.mediaUrl; au.style.width='100%'; au.style.display='block'; d.appendChild(au); }
+            else if(en.mediaKind==='video' && en.mediaUrl){ var v=document.createElement('video'); v.controls=true; v.src=en.mediaUrl; v.style.width='100%'; v.style.display='block'; d.appendChild(v); }
+            if(en.entryText){ var p=document.createElement('p'); p.textContent=en.entryText; d.appendChild(p); }
+            list.appendChild(d);
           });
         }
         function loadJournal(){
@@ -1888,16 +1913,30 @@
         document.getElementById('journalForm').addEventListener('submit', function(e){
           e.preventDefault();
           var txt=document.getElementById('journalText').value.trim();
+          var photoInput=document.getElementById('journalPhoto');
+          var file=(photoInput && photoInput.files && photoInput.files[0]) ? photoInput.files[0] : null;
           var note=document.getElementById('journalNote');
-          if(!txt) return;
+          if(!txt && !file) return;
+          if(file && file.size > 5*1024*1024){ if(note) note.textContent='That photo is too large (5 MB max).'; return; }
           if(note) showDots(note);
-          apiPost('/api/journal', {entryText:txt}).then(function(r){
-            if(!r.reached){ if(note) note.textContent='Could not reach the server, so your entry was not saved. Try again in a moment.'; return; }
-            if(!r.ok){ if(note) note.textContent='Your entry was not saved. Try again.'; return; }
-            if(note) note.textContent='';
-            document.getElementById('journalText').value='';
-            loadJournal();
-          });
+          function saveJournal(payload){
+            apiPost('/api/journal', payload).then(function(r){
+              if(!r.reached){ if(note) note.textContent='Could not reach the server, so your entry was not saved. Try again in a moment.'; return; }
+              if(!r.ok){ if(note) note.textContent='Your entry was not saved. Try again.'; return; }
+              if(note) note.textContent='';
+              document.getElementById('journalText').value='';
+              if(photoInput) photoInput.value='';
+              loadJournal();
+            });
+          }
+          if(file){
+            var reader=new FileReader();
+            reader.onload=function(){ saveJournal({entryText:txt, mediaKind:'image', mediaUrl:reader.result}); };
+            reader.onerror=function(){ if(note) note.textContent='Could not read that photo. Try again.'; };
+            reader.readAsDataURL(file);
+          } else {
+            saveJournal({entryText:txt});
+          }
         });
         renderJournal();
 

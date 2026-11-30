@@ -1008,7 +1008,11 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
             const menu = await import('./menu_routes.mjs');
             let body = null;
             if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') {
-              const parsed = await readJsonBody(req);
+              // A journal entry can carry a photo (up to 5 MB as a data
+              // URL), so POST /api/journal gets the same 8 MB budget as
+              // chat; every other menu route keeps the 64 KB default.
+              const maxBody = url.pathname === '/api/journal' ? MAX_CHAT_BODY_BYTES : MAX_API_BODY_BYTES;
+              const parsed = await readJsonBody(req, maxBody);
               if (parsed.error) {
                 sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
                 return;

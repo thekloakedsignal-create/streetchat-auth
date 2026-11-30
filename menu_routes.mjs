@@ -29,7 +29,7 @@ import {
   addAppointment,
   deleteAppointment,
 } from './menu.mjs';
-import { writeJournalEntry } from './journals.mjs';
+import { writeJournalEntry, MEDIA_KINDS, MAX_MEDIA_BYTES, mediaBytes } from './journals.mjs';
 
 const RESOURCES = new Set(['stars', 'goals', 'contacts', 'appointments', 'journal']);
 
@@ -214,23 +214,28 @@ export async function handleMenuApi({ sql, session, method, pathname, body }) {
       return ok(405, { error: 'method not allowed' });
     }
 
-    // --- Journal (personal entries only) -----------------------------------
-    // POST writes the person's own entry AND embeds it, so it enters the
-    // model memory (getJournalContext can retrieve it next time they talk).
-    // Before this, the page kept journal entries in the page only — they
-    // never reached the server or the model. GET returns the caller's
-    // personal entries, newest first.
+    // --- Journal (the person's own entries only) ------------------------
+    // GET returns ONLY entries the caller wrote themself (source='user'):
+    // their Journal-tab entries (words, a photo) and Art Studio items
+    // they saved to their journal. The AI's own journal about them
+    // (source='model': conversation summaries, facts it was asked to
+    // remember) is its memory — it lives in the same table but is NEVER
+    // returned here. POST writes the person's own entry AND embeds it, so
+    // it enters the model memory (getJournalContext can retrieve it next
+    // time they talk). Entries are newest first.
     if (resource === 'journal') {
       if (!id && m === 'GET') {
         const rows = await sql`
-          SELECT id, entry_text, entry_type, created_at
-          FROM journal_entries WHERE user_id = ${userId}
+          SELECT id, entry_text, entry_type, media_kind, media_url, created_at
+          FROM journal_entries WHERE user_id = ${userId} AND source = 'user'
           ORDER BY created_at DESC LIMIT 50`;
         return ok(200, {
           entries: rows.map((r) => ({
             id: r.id,
             entryText: r.entry_text,
             entryType: r.entry_type,
+            mediaKind: r.media_kind,
+            mediaUrl: r.media_url,
             createdAt: r.created_at,
           })),
         });
@@ -238,11 +243,27 @@ export async function handleMenuApi({ sql, session, method, pathname, body }) {
       if (!id && m === 'POST') {
         const b = bodyObject(body);
         const text = typeof b?.entryText === 'string' ? b.entryText : '';
-        if (!text.trim()) return badRequest('Write something first.');
-        const entry = await writeJournalEntry({ userId, entryText: text, entryType: 'session' });
+        const mediaKind = typeof b?.mediaKind === 'string' ? b.mediaKind : null;
+        const mediaUrl = typeof b?.mediaUrl === 'string' ? b.mediaUrl : null;
+        if (!text.trim() && !mediaUrl) return badRequest('Write something first, or add a photo.');
+        if (mediaKind !== null && !MEDIA_KINDS.includes(mediaKind)) {
+          return badRequest(`mediaKind must be one of ${MEDIA_KINDS.join(', ')}`);
+        }
+        if (mediaKind && !mediaUrl) return badRequest('mediaKind needs mediaUrl.');
+        if (mediaUrl) {
+          const isData = mediaUrl.startsWith('data:');
+          const isRemote = /^https?:\/\//.test(mediaUrl);
+          if (!isData && !isRemote) return badRequest('media must be a data URL or an http(s) URL.');
+          if (mediaKind === 'video' && !isRemote) return badRequest('video media must be a URL.');
+          if ((mediaKind === 'image' || mediaKind === 'audio') && !isData) {
+            return badRequest('image and audio media must be data URLs.');
+          }
+          if (mediaBytes(mediaUrl) > MAX_MEDIA_BYTES) return badRequest('media is too large (5 MB max).');
+        }
+        const entry = await writeJournalEntry({ userId, entryText: text, entryType: 'session', source: 'user', mediaKind, mediaUrl });
         return ok(201, {
           ok: true,
-          entry: { id: entry.id, entryType: entry.entryType, createdAt: entry.createdAt },
+          entry: { id: entry.id, entryType: entry.entryType, mediaKind: entry.mediaKind, mediaUrl: entry.mediaUrl, createdAt: entry.createdAt },
         });
       }
       return ok(405, { error: 'method not allowed' });

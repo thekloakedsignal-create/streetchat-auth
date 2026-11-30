@@ -24,6 +24,13 @@
         --land-panel: #0d0d10;
         --land-ink: #f4f4f6;
         --land-muted: #b9b9c4;
+        --land-btn-bg: #000000;
+        --land-btn-ink: #ffffff;
+        --land-btn-active: #1c1c22;
+        --land-note-line: #3a3a44;
+        --land-num: #ffffff;
+        --land-placeholder: #cfcfda;
+        --land-foot: #8a8a96;
         --bg: #ffffff;
         --surface: #f6f6f8;
         --surface2: #eeeeF2;
@@ -42,8 +49,8 @@
           --bg: #000000; --surface: #0d0d10; --surface2: #17171d; --ink: #f4f4f6; --muted: #b3b3c0; --line: #3d3d49; --accent-ink: #e040fb; --bubble-bot: #1d0a26; --bubble-user: #26262c; --bubble-user-ink: #ffffff; --drawer-bg: #050506; --drawer-ink: #f4f4f6;
         }
       }
-      :root[data-theme="light"] { --bg:#ffffff; --surface:#f6f6f8; --surface2:#eeeeF2; --ink:#17171c; --muted:#55555f; --line:#d9d9e0; --accent-ink:#8f00a8; --bubble-bot:#f0e6f7; --bubble-user:#17171c; --bubble-user-ink:#ffffff; --drawer-bg:#ffffff; --drawer-ink:#17171c; }
-      :root[data-theme="dark"] { --bg:#000000; --surface:#0d0d10; --surface2:#17171d; --ink:#f4f4f6; --muted:#b3b3c0; --line:#3d3d49; --accent-ink:#e040fb; --bubble-bot:#1d0a26; --bubble-user:#26262c; --bubble-user-ink:#ffffff; --drawer-bg:#050506; --drawer-ink:#f4f4f6; }
+      :root[data-theme="light"] { --bg:#ffffff; --surface:#f6f6f8; --surface2:#eeeeF2; --ink:#17171c; --muted:#55555f; --line:#d9d9e0; --accent-ink:#8f00a8; --bubble-bot:#f0e6f7; --bubble-user:#17171c; --bubble-user-ink:#ffffff; --drawer-bg:#ffffff; --drawer-ink:#17171c; --land-bg:#ffffff; --land-panel:#f6f6f8; --land-ink:#8f00a8; --land-muted:#6e6e78; --land-btn-bg:#ffffff; --land-btn-ink:#8f00a8; --land-btn-active:#ececf1; --land-note-line:#d9d9e0; --land-num:#8f00a8; --land-placeholder:#8a8a96; --land-foot:#6e6e78; color-scheme:light; }
+      :root[data-theme="dark"] { --bg:#000000; --surface:#0d0d10; --surface2:#17171d; --ink:#f4f4f6; --muted:#b3b3c0; --line:#3d3d49; --accent-ink:#e040fb; --bubble-bot:#1d0a26; --bubble-user:#26262c; --bubble-user-ink:#ffffff; --drawer-bg:#050506; --drawer-ink:#f4f4f6; color-scheme:dark; }
 
       * { box-sizing: border-box; }
       html, body { margin:0; padding:0; }
@@ -61,17 +68,17 @@
       .tagline strong { color:var(--land-ink); font-weight:600; }
       .ask-box { margin-top:18px; border:3px solid var(--magenta); background:var(--land-panel); padding:14px 14px 10px; display:flex; flex-direction:column; }
       .ask-box textarea { width:100%; border:0; background:transparent; color:var(--land-ink); font-family:'Playfair Display',Georgia,serif; font-size:1.3rem; line-height:1.4; resize:none; min-height:76px; outline:none; padding:2px 2px 0; }
-      .ask-box textarea::placeholder { color:#cfcfda; opacity:1; }
+      .ask-box textarea::placeholder { color:var(--land-placeholder); opacity:1; }
       .ask-row { display:flex; justify-content:flex-end; align-items:center; }
       .send-btn { background:transparent; border:0; cursor:pointer; padding:8px; min-width:48px; min-height:48px; display:inline-flex; align-items:center; justify-content:center; }
       .send-btn svg { width:34px; height:34px; display:block; }
       .land-actions { margin-top:20px; display:flex; gap:14px; justify-content:center; flex-wrap:wrap; width:100%; }
-      .land-btn { background:#000; color:#fff; border:3px solid var(--magenta); font-family:'Playfair Display',Georgia,serif; font-size:1.2rem; letter-spacing:.06em; padding:12px 14px; min-height:56px; flex:1 1 140px; cursor:pointer; text-transform:uppercase; }
-      .land-btn:active { background:#1c1c22; }
-      .sms-note { margin:20px auto 0; width:100%; max-width:460px; border:1px solid #3a3a44; background:var(--land-panel); padding:14px 16px; text-align:center; font-size:1rem; line-height:1.55; color:var(--land-muted); }
+      .land-btn { background:var(--land-btn-bg); color:var(--land-btn-ink); border:3px solid var(--magenta); font-family:'Playfair Display',Georgia,serif; font-size:1.2rem; letter-spacing:.06em; padding:12px 14px; min-height:56px; flex:1 1 140px; cursor:pointer; text-transform:uppercase; }
+      .land-btn:active { background:var(--land-btn-active); }
+      .sms-note { margin:20px auto 0; width:100%; max-width:460px; border:1px solid var(--land-note-line); background:var(--land-panel); padding:14px 16px; text-align:center; font-size:1rem; line-height:1.55; color:var(--land-muted); }
       .sms-note[hidden]{display:none}
-      .sms-note .num { display:flex; align-items:center; justify-content:center; min-height:48px; font-size:1.45rem; color:#fff; letter-spacing:.03em; margin:4px 0 6px; text-decoration:none; }
-      .land-foot { margin-top:auto; padding-top:30px; text-align:center; font-size:.92rem; color:#8a8a96; line-height:1.7; }
+      .sms-note .num { display:flex; align-items:center; justify-content:center; min-height:48px; font-size:1.45rem; color:var(--land-num); letter-spacing:.03em; margin:4px 0 6px; text-decoration:none; }
+      .land-foot { margin-top:auto; padding-top:30px; text-align:center; font-size:.92rem; color:var(--land-foot); line-height:1.7; }
       .land-foot a { color:var(--land-muted); display:inline-block; padding:8px 6px; margin:-4px 0; }
 
       /* INSIDE */
@@ -127,14 +134,16 @@
       .chat-log{display:flex; flex-direction:column; gap:10px; margin-top:8px}
       .msg{max-width:88%; padding:10px 13px; border-radius:0; line-height:1.5; font-size:.98rem; white-space:pre-wrap; overflow-wrap:anywhere}
       .msg.bot{background:transparent; align-self:flex-start; border:0; padding:10px 0}
+      .msg p{margin:0 0 8px} .msg p:last-child{margin-bottom:0} .msg ul,.msg ol{margin:0 0 8px; padding-left:22px} .msg ul:last-child,.msg ol:last-child{margin-bottom:0} .msg li{margin:2px 0} .msg a{color:var(--accent-ink); font-weight:600}
       .typing-dots{display:inline-flex; gap:6px; align-items:center; padding:10px 0}
       .typing-dots i{width:7px; height:7px; background:var(--muted); animation:dotfade 1.2s infinite}
       .typing-dots i:nth-child(2){animation-delay:.2s}
       .typing-dots i:nth-child(3){animation-delay:.4s}
       @keyframes dotfade{0%,100%{opacity:.25} 50%{opacity:1}}
       .msg.user{background:var(--bubble-user); color:var(--bubble-user-ink); align-self:flex-end; border-bottom-right-radius:0}
-      .in-ask{display:flex; gap:8px; margin-top:16px; border:1.5px solid var(--line); border-radius:0; padding:8px; background:var(--surface); position:sticky; bottom:calc(8px + env(safe-area-inset-bottom)); box-shadow:0 -4px 18px rgba(0,0,0,.10); z-index:2}
-      .in-ask textarea{flex:1; border:0; background:transparent; color:var(--ink); font:inherit; font-size:1rem; resize:none; min-height:120px; max-height:240px; outline:none; padding:8px 6px}
+      .in-ask{display:flex; flex-direction:column; gap:8px; margin-top:16px; border:1.5px solid var(--line); border-radius:0; padding:8px; background:var(--surface); position:sticky; bottom:calc(8px + env(safe-area-inset-bottom)); box-shadow:0 -4px 18px rgba(0,0,0,.10); z-index:2}
+      .in-ask textarea{flex:none; width:100%; border:0; background:transparent; color:var(--ink); font:inherit; font-size:1rem; resize:none; min-height:120px; max-height:240px; outline:none; padding:8px 6px}
+      .in-actions{display:flex; gap:8px; justify-content:flex-end; align-items:center}
       .in-ask button{align-self:flex-end; background:var(--surface2); color:var(--ink); border:1.5px solid var(--line); border-radius:0; padding:10px 16px; font-size:.95rem; cursor:pointer; min-height:44px}
       .help-list{list-style:none; margin:8px 0 0; padding:0}
       .help-list li{border-top:1px solid var(--line); padding:12px 2px; line-height:1.5}
@@ -773,10 +782,12 @@
           <form class="in-ask" id="insideAsk">
             <label for="insideInput" style="position:absolute;left:-9999px;">Ask StreetChat</label>
             <textarea id="insideInput" rows="1" placeholder="Ask StreetChat..."></textarea>
+            <div class="in-actions">
             <button class="attach-btn" id="attachBtn" type="button" aria-label="Attach a document or photo">📎</button>
             <input type="file" id="attachInput" accept="image/*,.pdf,.txt,.md,.csv" multiple hidden>
             <button class="mic-btn" id="micBtn" type="button" aria-label="Voice mode — microphone" aria-expanded="false" aria-controls="voicePanel"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="0" stroke="currentColor" stroke-width="2"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></svg></button>
             <button type="submit">Send</button>
+            </div>
           </form>
         </section>
 
@@ -1096,7 +1107,7 @@
         function currentDark(){ var t=root.getAttribute('data-theme'); if(t==='dark')return true; if(t==='light')return false; return systemDark(); }
         function paintThemeBtn(){ themeBtn.textContent = currentDark() ? '☀️' : '🌙'; }
         themeBtn.addEventListener('click', function(){ root.setAttribute('data-theme', currentDark()?'light':'dark'); paintThemeBtn(); });
-        if(!root.getAttribute('data-theme')) root.setAttribute('data-theme','dark');
+        if(!root.getAttribute('data-theme')) root.setAttribute('data-theme','light');
         paintThemeBtn();
 
         function goInside(){ landing.hidden=true; if(createView) createView.hidden=true; inside.hidden=false; window.scrollTo(0,0); }
@@ -1373,14 +1384,55 @@
         });
 
         /* ===== Chat answers (unchanged knowledge) ===== */
-        function addMsg(text, who){ var d=document.createElement('div'); d.className='msg '+who; d.textContent=text; chatLog.appendChild(d); d.scrollIntoView({block:'nearest'}); return d; }
+        /* Bot replies render a small markdown subset (bold, italic,
+           lists, links). HTML is escaped first, so model text can never
+           inject markup. User messages stay literal text — only bot
+           replies go through this. */
+        function escapeHtml(s){ return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+        function mdInline(s){
+          var out = escapeHtml(s);
+          out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+          out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+          out = out.replace(/(^|[^*\w])\*([^*]+)\*/g, '$1<em>$2</em>');
+          out = out.replace(/(^|[^_\w])_([^_]+)_/g, '$1<em>$2</em>');
+          return out;
+        }
+        function renderMd(text){
+          var lines = String(text || '').split('\n');
+          var html = '', i = 0;
+          while (i < lines.length) {
+            var line = lines[i];
+            var bullet = line.match(/^\s*[-*•]\s+(.*)$/);
+            var num = line.match(/^\s*\d+[.)]\s+(.*)$/);
+            if (bullet || num) {
+              var tag = bullet ? 'ul' : 'ol';
+              html += '<' + tag + '>';
+              while (i < lines.length) {
+                var b = lines[i].match(/^\s*[-*•]\s+(.*)$/);
+                var n = lines[i].match(/^\s*\d+[.)]\s+(.*)$/);
+                if (bullet && !b) break;
+                if (num && !n) break;
+                html += '<li>' + mdInline(bullet ? b[1] : n[1]) + '</li>';
+                i++;
+              }
+              html += '</' + tag + '>';
+            } else if (line.trim() === '') {
+              i++;
+            } else {
+              html += '<p>' + mdInline(line) + '</p>';
+              i++;
+            }
+          }
+          return html;
+        }
+        function addMsg(text, who){ var d=document.createElement('div'); d.className='msg '+who; if(who==='bot'){ d.innerHTML=renderMd(text); } else { d.textContent=text; } chatLog.appendChild(d); d.scrollIntoView({block:'nearest'}); return d; }
         /* Waiting state: three small squares fading in sequence, one two
            three. No words — the app never says "waking up the server".
-           finishBotMsg replaces the dots with the reply (textContent). */
+           finishBotMsg replaces the dots with the reply (rendered markdown). */
         var DOTS_HTML='<span class="typing-dots" aria-label="Working"><i></i><i></i><i></i></span>';
         function addTypingMsg(){ var d=document.createElement('div'); d.className='msg bot'; d.innerHTML=DOTS_HTML; chatLog.appendChild(d); d.scrollIntoView({block:'nearest'}); return d; }
         function showDots(el){ if(el) el.innerHTML=DOTS_HTML; }
-        function finishBotMsg(d, text, sources){ d.textContent=text; if(signedIn && Array.isArray(sources) && sources.length){ var src=document.createElement('div'); src.className='src-list'; sources.slice(0,4).forEach(function(sc){ var row=document.createElement('div'); row.className='src-row'; var t=document.createElement('span'); t.textContent=sc.title||'Source'; row.appendChild(t); var st=document.createElement('button'); st.type='button'; st.className='star-btn'; st.textContent='☆'; st.setAttribute('aria-label','Star this resource'); st.addEventListener('click', function(){ starSource(sc); st.textContent='★'; st.disabled=true; }); row.appendChild(st); src.appendChild(row); }); d.appendChild(src); } d.scrollIntoView({block:'nearest'}); }
+        function finishBotMsg(d, text, sources){ d.innerHTML=renderMd(text); if(signedIn && Array.isArray(sources) && sources.length){ var src=document.createElement('div'); src.className='src-list'; sources.slice(0,4).forEach(function(sc){ var row=document.createElement('div'); row.className='src-row'; var t=document.createElement('span'); t.textContent=sc.title||'Source'; row.appendChild(t); var st=document.createElement('button'); st.type='button'; st.className='star-btn'; st.textContent='☆'; st.setAttribute('aria-label','Star this resource'); st.addEventListener('click', function(){ starSource(sc); st.textContent='★'; st.disabled=true; }); row.appendChild(st); src.appendChild(row); }); d.appendChild(src); } d.scrollIntoView({block:'nearest'}); }
         var chatHistory=[];
         var pendingAttachments=[];
         var attachInput=document.getElementById('attachInput');

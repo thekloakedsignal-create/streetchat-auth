@@ -32,13 +32,12 @@
 //
 // The trained-on system prompt for the main model lives in prompt.mjs
 // and is untouched by this file. This file never talks to the person.
-import { ChatOpenAI } from '@langchain/openai';
 import { loadEnv } from './env.mjs';
-import { invokeWithRetries, OPENROUTER_BASE_URL } from './model.mjs';
+import { invokeWithRetries, createOpenRouterModel } from './model.mjs';
 import { writeJournalEntry, containsPersonalData } from './journals.mjs';
 import { addContact, addAppointment, addGoal, addProgress } from './menu.mjs';
 
-export const ORCHESTRATOR_MODEL = 'baidu/ernie-5.5-flash-preview:free';
+export const ORCHESTRATOR_MODEL = 'openrouter/free';
 
 export function getOrchestratorModel(envOverrides, opts = {}) {
   const env = { ...loadEnv(), ...(envOverrides ?? {}) };
@@ -46,10 +45,9 @@ export function getOrchestratorModel(envOverrides, opts = {}) {
   if (!apiKey) {
     throw new Error('Missing env var OPENROUTER_API_KEY — set it in .env.local. No orchestrator call can be made without it.');
   }
-  return new ChatOpenAI({
+  return createOpenRouterModel({
     apiKey,
     model: env.ORCHESTRATOR_MODEL || ORCHESTRATOR_MODEL,
-    configuration: { baseURL: OPENROUTER_BASE_URL },
     temperature: 0,
     // Ernie reasons at length before it writes the JSON answer (538+
     // reasoning tokens observed for one short message), so the cap has

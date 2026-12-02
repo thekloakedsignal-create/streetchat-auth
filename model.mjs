@@ -65,7 +65,64 @@ export function modelAvailable(envOverrides) {
 // override with OPENROUTER_FALLBACK_MODEL. The free tier rotates, so
 // if this model stops being free the env var is the fix.
 export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
-export const DEFAULT_FALLBACK_MODEL = 'baidu/ernie-5.5-flash-preview:free';
+export const DEFAULT_FALLBACK_MODEL = 'openrouter/free';
+
+// --- Direct OpenRouter client (plain fetch, NO LangChain) -----------------
+// Rose: LangChain was for Featherless only — OpenRouter is called directly
+// at https://openrouter.ai/api/v1/chat/completions, never through LangChain.
+// This wrapper mimics the one LangChain method the app uses —
+// .invoke(messages) returning { content } — so chat(), decide() and the
+// journal summarizer do not change. .stream() yields the whole reply once
+// (chatStream is not used in the live path; this keeps it working without
+// SSE parsing). Errors carry .status/.statusCode so invokeWithRetries
+// retries 429s exactly as before. Featherless still uses LangChain
+// (getFeatherlessModel) — only OpenRouter moves to direct fetch.
+function toOpenAIMessage(msg) {
+  let type = null;
+  if (msg && typeof msg.getType === 'function') type = msg.getType();
+  else if (msg && typeof msg._getType === 'function') type = msg._getType();
+  else if (msg && typeof msg.role === 'string') type = msg.role;
+  const role = type === 'human' || type === 'user' ? 'user'
+    : type === 'ai' || type === 'assistant' ? 'assistant'
+    : type === 'system' ? 'system'
+    : 'user';
+  let content = msg?.content;
+  if (typeof content !== 'string' && !Array.isArray(content)) content = String(content ?? '');
+  return { role, content };
+}
+
+export function createOpenRouterModel({ apiKey, model, temperature = 0.7, maxTokens = 2048 } = {}) {
+  if (!apiKey) throw new Error('Missing env var OPENROUTER_API_KEY — set it in .env.local. No OpenRouter call can be made without it.');
+  const invoke = async (messages) => {
+    const res = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        messages: (Array.isArray(messages) ? messages : []).map(toOpenAIMessage),
+        temperature,
+        max_tokens: maxTokens,
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      const err = new Error(`${res.status} ${body.slice(0, 300)}`);
+      err.status = res.status;
+      err.statusCode = res.status;
+      throw err;
+    }
+    const data = await res.json();
+    const content = data?.choices?.[0]?.message?.content;
+    return { content: typeof content === 'string' ? content : '' };
+  };
+  return {
+    model,
+    invoke,
+    async *stream(messages) {
+      yield await invoke(messages);
+    },
+  };
+}
 
 /**
  * Build the LangChain chat model for the fallback (OpenRouter).
@@ -78,10 +135,9 @@ export function getFallbackModel(envOverrides, opts = {}) {
   if (!apiKey) {
     throw new Error('Missing env var OPENROUTER_API_KEY — set it in .env.local. No fallback model call can be made without it.');
   }
-  return new ChatOpenAI({
+  return createOpenRouterModel({
     apiKey,
     model,
-    configuration: { baseURL: OPENROUTER_BASE_URL },
     temperature: opts.temperature ?? 0.7,
     maxTokens: opts.maxTokens ?? 2048,
   });
@@ -115,10 +171,9 @@ export function getImageModel(envOverrides, opts = {}) {
   if (!apiKey) {
     throw new Error('Missing env var OPENROUTER_API_KEY — set it in .env.local. No image model call can be made without it.');
   }
-  return new ChatOpenAI({
+  return createOpenRouterModel({
     apiKey,
     model,
-    configuration: { baseURL: OPENROUTER_BASE_URL },
     temperature: opts.temperature ?? 0.7,
     maxTokens: opts.maxTokens ?? 2048,
   });

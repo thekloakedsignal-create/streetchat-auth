@@ -151,6 +151,31 @@ async function safeRetrieve({ query, topK, category, queryEmbedding, envObj, liv
   };
 }
 
+// Answers to the decider's questions, as a step in the workflow.
+// The page sends the questions block back as the last assistant turn
+// (numbered lines), with the original request as the user turn before
+// it. The new message is the answers. Step by step:
+//   1. find the original request (user turn before the block)
+//   2. take the answers (the new message)
+//   3. hand the request and the answers to the decider together
+//   4. the decider writes the search query from them
+//   5. the search query goes to the embedder for the search
+// The query is the decider's — it is not the request plus the answers
+// stuck together. The answers are the facts the decider uses to write
+// an intelligent query.
+// Returns { request, historyBefore } or null when this turn is not an
+// answer to a questions block.
+function answeredQuestions(history) {
+  if (!Array.isArray(history) || history.length < 2) return null;
+  const block = history[history.length - 1];
+  if (!block || block.role !== 'assistant') return null;
+  const lines = String(block.content ?? '').split('\n').map((s) => s.trim()).filter(Boolean);
+  if (!lines.length || !lines.every((l) => /^\d+\.\s/.test(l))) return null;
+  const req = history[history.length - 2];
+  if (!req || req.role !== 'user') return null;
+  return { request: String(req.content ?? ''), historyBefore: history.slice(0, -2) };
+}
+
 async function gatherContext({ message, topK, category, userId, envObj, history = [], forceSkipRetrieval = false }) {
   if (forceSkipRetrieval) {
     const journals = await safeJournalContext({ userId, queryText: message, envObj });
@@ -164,7 +189,13 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
   // Orchestrator first. On any failure, fall back to the gate.
   let decision = null;
   try {
-    decision = await decide({ message, history, facts: knownJournals.personal, env: envObj });
+    // Step 1-4: if this message answers the decider's questions, hand
+    // the decider the request with its answers, so it writes the search
+    // query from both — instead of the answers on their own.
+    const answered = answeredQuestions(history);
+    const decideMessage = answered ? `Original request: ${answered.request}\nAnswers: ${String(message)}` : message;
+    const decideHistory = answered ? answered.historyBefore : history;
+    decision = await decide({ message: decideMessage, history: decideHistory, facts: knownJournals.personal, env: envObj });
   } catch (e) {
     console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_failed', error: String(e?.message ?? e).slice(0, 200) }));
     decision = null;

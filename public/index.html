@@ -137,7 +137,7 @@
       .chat-log{display:flex; flex-direction:column; gap:10px; margin-top:8px}
       .msg{max-width:88%; padding:10px 13px; border-radius:0; line-height:1.5; font-size:.98rem; white-space:pre-wrap; overflow-wrap:anywhere}
       .msg.bot{background:transparent; align-self:flex-start; border:0; padding:10px 0}
-      .msg p{margin:0 0 8px} .msg p:last-child{margin-bottom:0} .msg ul,.msg ol{margin:0 0 8px; padding-left:22px} .msg ul:last-child,.msg ol:last-child{margin-bottom:0} .msg li{margin:2px 0} .msg a{color:var(--accent-ink); font-weight:600}
+      .msg p{margin:0 0 8px} .msg p:last-child{margin-bottom:0} .msg ul,.msg ol{margin:0 0 8px; padding-left:22px} .msg ul:last-child,.msg ol:last-child{margin-bottom:0} .msg li{margin:2px 0} .msg a{color:var(--accent-ink); font-weight:600} .msg table{width:100%; border-collapse:collapse; margin:0 0 8px; font-size:.92rem; white-space:normal} .msg th,.msg td{border:1px solid var(--line); padding:5px 7px; text-align:left; vertical-align:top} .msg th{font-weight:700}
       .typing-dots{display:inline-flex; gap:6px; align-items:center; padding:10px 0}
       .typing-dots i{width:7px; height:7px; background:var(--muted); animation:dotfade 1.2s infinite}
       .typing-dots i:nth-child(2){animation-delay:.2s}
@@ -1427,16 +1427,43 @@
         function mdInline(s){
           var out = escapeHtml(s);
           out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-          out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+          // Bare URLs become tappable links. The char before must be start,
+          // whitespace or '(' so a URL already inside an <a href="..."> is left alone.
+          out = out.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+          // Italic BEFORE bold: bold that contains italic ("**Where shelter *hurts*:**")
+          // broke the bold pattern and left literal ** showing. Italic first lets the
+          // inner *...* resolve, then bold matches the whole span.
           out = out.replace(/(^|[^*\w])\*([^*]+)\*/g, '$1<em>$2</em>');
+          out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
           out = out.replace(/(^|[^_\w])_([^_]+)_/g, '$1<em>$2</em>');
           return out;
+        }
+        // Table helpers: a header row of | cells, then a |-|-| separator row.
+        function tableCells(line, tag){
+          var cells = line.split('|').map(function(c){ return c.trim(); });
+          if (cells.length && cells[0] === '') cells.shift();
+          if (cells.length && cells[cells.length - 1] === '') cells.pop();
+          return cells.map(function(c){ return '<' + tag + '>' + mdInline(c) + '</' + tag + '>'; }).join('');
+        }
+        function isTableSep(line){
+          var cells = line.split('|').map(function(c){ return c.trim(); }).filter(function(c){ return c !== ''; });
+          return cells.length > 0 && cells.every(function(c){ return /^:?-+:?$/.test(c); });
         }
         function renderMd(text){
           var lines = String(text || '').split('\n');
           var html = '', i = 0;
           while (i < lines.length) {
             var line = lines[i];
+            if (line.indexOf('|') !== -1 && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+              html += '<table><thead><tr>' + tableCells(line, 'th') + '</tr></thead><tbody>';
+              i += 2;
+              while (i < lines.length && lines[i].indexOf('|') !== -1 && lines[i].trim() !== '') {
+                html += '<tr>' + tableCells(lines[i], 'td') + '</tr>';
+                i++;
+              }
+              html += '</tbody></table>';
+              continue;
+            }
             var bullet = line.match(/^\s*[-*•]\s+(.*)$/);
             var num = line.match(/^\s*\d+[.)]\s+(.*)$/);
             if (bullet || num) {

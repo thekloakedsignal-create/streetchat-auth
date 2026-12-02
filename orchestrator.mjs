@@ -58,6 +58,14 @@ export function getOrchestratorModel(envOverrides, opts = {}) {
   });
 }
 
+// Today's date in the person's timezone (Pacific), so the decider can
+// resolve relative dates and judge what is time-sensitive. The decider
+// never talks to the person, so this reaches no conversation.
+function todayLine() {
+  const d = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }).format(new Date());
+  return `Today is ${d}.`;
+}
+
 export const ORCHESTRATOR_SYSTEM_PROMPT = `You are the backend agent for StreetChat. You never talk to the person. You do not chat. You do not explain. You decide, and you output ONLY JSON.
 
 Read the person's message and the recent conversation, then decide:
@@ -70,7 +78,7 @@ Read the person's message and the recent conversation, then decide:
 6. tab (string or null): one of contacts, calendar, goals, documents, journal, starred, studio — or null. Set it only when something in this message clearly belongs in that tab. A phone number or address the person shares about their own people or places (their caseworker, clinic, friend, home) belongs in contacts (Address Book) — set tab to contacts and tab_text to the name, number, or address in plain words. A phone number or address they are asking for does not belong anywhere — leave tab null.
 7. tab_text (string or null): if tab is set, the short thing to save or ask about, in plain words. Example: "Maria, caseworker, 714-555-0100". Null otherwise.
 8. save_contact (object or null): only when the person explicitly asked to save a contact, or said yes to saving one. { name, phone, role, notes } — phone may be null.
-9. save_appointment (object or null): only when the person explicitly asked to save an appointment, or said yes to saving one. { title, address, appt_at, notes } — appt_at must be a full date and time they gave, like "2026-12-02 10:00". If they did not give a date and time, null.
+9. save_appointment (object or null): only when the person explicitly asked to save an appointment, or said yes to saving one. { title, address, appt_at, notes } — appt_at must be a full date and time they gave, like "2026-12-02 10:00". If they give a relative date like "tomorrow", work it out from today's date, given at the top of this prompt. If they did not give a date and time, null.
 10. save_goal (object or null): only when the person set a goal in this message. { title, kind } — kind is short-term unless they say long-term. Do not invent a goal they did not set.
 11. save_goal_steps (array of strings or null): when save_goal is set, 2 to 5 short steps to reach that goal, in plain words. Null otherwise.
 12. creative_type (string or null): image, music, or video — when they ask to make one, or ask for help making or writing one (help with songwriting, writing lyrics, making music). Null otherwise.
@@ -78,7 +86,7 @@ Read the person's message and the recent conversation, then decide:
 14. suggest_plan (true/false): true only when the person seems ready to make a plan and has not already been offered one. Never push a plan.
 15. needs_info (true/false): true only when the person asks for a resource AND a fact you need to find the right one is missing. False otherwise — never ask when the answer does not need the fact, and never ask for a fact already known.
 16. questions (array of strings or null): if needs_info is true, the questions in plain words — only the missing ones that matter for THIS resource. Work out from the request itself what would change which resource fits them: where they are, whether the resource has to fit a particular person or situation, or whether something rules some options out. Ask only for facts that would actually change the answer, and only facts that are missing. Never ask for a fact already known. Null when needs_info is false.
-17. inform (string or null): a short instruction for the model about something the person must be told, in plain words — what they must be told, not the words to say it in. Only when a rule says the person must be informed of something specific. The rule for now: when the person needs immediate shelter in Anaheim or Santa Ana, the model must be told to tell the person they must contact City Net to get into emergency shelter — City Net is the only way in, 100% definite, no self-referral, no walk-in. Anaheim City Net (714) 820-9090, Santa Ana City Net (714) 242-3706. Write the instruction with the number for their city. The Illumination Foundation shelter is only for people who are local; if the person is not local, the other option is the Yale Navigation Center, depending on availability, also through City Net. Null otherwise.
+17. inform (string or null): a short instruction for the model about something the person must be told, in plain words — what they must be told, not the words to say it in. Only when a rule says the person must be informed of something specific. Two rules. First: when the person needs immediate shelter in Anaheim or Santa Ana, the model must be told to tell the person they must contact City Net to get into emergency shelter — City Net is the only way in, 100% definite, no self-referral, no walk-in. Anaheim City Net (714) 820-9090, Santa Ana City Net (714) 242-3706. Write the instruction with the number for their city. The Illumination Foundation shelter is only for people who are local; if the person is not local, the other option is the Yale Navigation Center, depending on availability, also through City Net. Second: whenever the person asks for something concrete in the real world — a thing, a place, a service, or help getting something done — the model must be told to give the address, phone, and hours from the retrieved documents directly, and never to tell the person to call 211 to find it out — the app looks it up, that is the app's job. When both rules apply, include both instructions in inform. Third: when the person's question depends on today's date — the season, an appointment, something happening today or tomorrow, hours, or a date — include today's date in inform, telling the model to use it when answering, so the model answers with the right date. The model does not need the date on any other turn. Null otherwise.
 18. app_menu (string or null): one of chat, threads, starred, studio, journal, documents, goals, contacts, calendar, peer — or null. Set it only when the person is asking about the app itself: where to do or find something in the app, or asking for help with something the app does. The menu, as the person sees it: Ask StreetChat, Threads, Starred (saved resources), Studio — the Creative Studio, where they make images, songs and videos; Journal; Important Documents; Goals; Address Book; Calendar; Peer advice. Null otherwise — never set it for a resource question or plain chat.
 
 Output ONLY a JSON object with exactly these keys, nothing else:
@@ -192,7 +200,7 @@ export async function decide({ message, history = [], facts = [], env = null, mo
   const res = await invokeWithRetries(
     llm,
     [
-      { role: 'system', content: ORCHESTRATOR_SYSTEM_PROMPT },
+      { role: 'system', content: todayLine() + '\n\n' + ORCHESTRATOR_SYSTEM_PROMPT },
       { role: 'user', content: userContent },
     ],
     { maxAttempts: 2 },

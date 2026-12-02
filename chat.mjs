@@ -41,7 +41,7 @@
 import { loadEnv } from './env.mjs';
 import { retrieveRagWithLive, tavilySearch } from './live.mjs';
 import { needsRetrieval } from './gate.mjs';
-import { decide, runSaves, tabInstruction } from './orchestrator.mjs';
+import { decide, runSaves, tabInstruction, appMenuInstruction } from './orchestrator.mjs';
 import { buildChatPrompt } from './prompt.mjs';
 import { getJournalContext } from './journals.mjs';
 import { getFallbackModel, getPrimaryModel, getImageModel, fallbackAvailable, invokeWithRetries } from './model.mjs';
@@ -176,7 +176,7 @@ function answeredQuestions(history) {
   return { request: String(req.content ?? ''), historyBefore: history.slice(0, -2) };
 }
 
-async function gatherContext({ message, topK, category, userId, envObj, history = [], forceSkipRetrieval = false }) {
+async function gatherContext({ message, topK, category, userId, envObj, history = [], forceSkipRetrieval = false, language = 'en' }) {
   if (forceSkipRetrieval) {
     const journals = await safeJournalContext({ userId, queryText: message, envObj });
     return { gate: { retrieve: false, reason: 'attachment-only' }, rag: null, journals, decision: null };
@@ -188,14 +188,14 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
   const knownJournals = await safeJournalContext({ userId, queryText: message, envObj });
   // Orchestrator first. On any failure, fall back to the gate.
   let decision = null;
+  // Step 1-4: if this message answers the decider's questions, hand
+  // the decider the request with its answers, so it writes the search
+  // query from both — instead of the answers on their own.
+  const answered = answeredQuestions(history);
+  const decideMessage = answered ? `Original request: ${answered.request}\nAnswers: ${String(message)}` : message;
+  const decideHistory = answered ? answered.historyBefore : history;
   try {
-    // Step 1-4: if this message answers the decider's questions, hand
-    // the decider the request with its answers, so it writes the search
-    // query from both — instead of the answers on their own.
-    const answered = answeredQuestions(history);
-    const decideMessage = answered ? `Original request: ${answered.request}\nAnswers: ${String(message)}` : message;
-    const decideHistory = answered ? answered.historyBefore : history;
-    decision = await decide({ message: decideMessage, history: decideHistory, facts: knownJournals.personal, env: envObj });
+    decision = await decide({ message: decideMessage, history: decideHistory, facts: knownJournals.personal, env: envObj, language });
   } catch (e) {
     console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_failed', error: String(e?.message ?? e).slice(0, 200) }));
     decision = null;
@@ -267,7 +267,7 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
   return { gate, rag, journals, decision };
 }
 
-function promptFor({ journals, rag, history, message, gate, attachments = [], systemPrompt = undefined, orchestratorNote = null }) {
+function promptFor({ journals, rag, history, message, gate, attachments = [], systemPrompt = undefined, orchestratorNote = null, language = 'en' }) {
   return buildChatPrompt({
     journalUser: journals.personal,
     journalGeneral: journals.general,
@@ -278,6 +278,7 @@ function promptFor({ journals, rag, history, message, gate, attachments = [], sy
     retrievalSkipped: !gate.retrieve,
     attachments,
     orchestratorNote,
+    language,
     ...(systemPrompt ? { systemPrompt } : {}),
   });
 }
@@ -406,7 +407,7 @@ function publicSources(chunks) {
  *   retrieval (plain conversation); gate carries the reason + scores;
  *   live carries the Tavily/re-fetch summary when retrieval ran.
  */
-export async function chat({ userId = null, message, history = [], topK = 8, category = null, env = null, attachments = [] } = {}) {
+export async function chat({ userId = null, message, history = [], topK = 8, category = null, env = null, attachments = [], language = 'en' } = {}) {
   // attachments: already-normalized by normalizeAttachments() (the
   // webhook does that); anything not in that shape is dropped here.
   const atts = (Array.isArray(attachments) ? attachments : []).filter(
@@ -420,6 +421,8 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
   }
   if (!effectiveMessage || !String(effectiveMessage).trim()) throw new Error('chat: message is required.');
   const envObj = getEnv(env);
+  // The person's app language ('es' or 'en'). Anything else is English.
+  const lang = language === 'es' ? 'es' : 'en';
 
   // Fail fast on the model before spending a gateway call on retrieval.
   // TEMPORARY (Rose 2026-11-29): Ernie while the main model trains —
@@ -438,7 +441,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
     user = await getUserById(sql, userId);
   }
 
-  const { gate, rag, journals, decision } = await gatherContext({ message: effectiveMessage, topK, category, userId, envObj, history, forceSkipRetrieval });
+  const { gate, rag, journals, decision } = await gatherContext({ message: effectiveMessage, topK, category, userId, envObj, history, forceSkipRetrieval, language: lang });
 
   // Orchestrator saves (backend only): memory, and anything the person
   // explicitly asked to save — a contact, an appointment, a goal.
@@ -489,20 +492,23 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
     };
   }
   // Rose's own prompts for this turn (see prompt.mjs): a save
-  // confirmation, the Art Studio pointer — and only when the person
-  // asks to make an image, a song, or a video — or an instruction from
-  // the decider about something the person must be told. Nothing else
-  // rides here.
+  // confirmation, the Creative Studio pointer — and only when the person
+  // asks to make an image, a song, or a video — the app-menu pointer,
+  // only when the person is asking about the app itself — or an
+  // instruction from the decider about something the person must be
+  // told. Nothing else rides here.
   const notes = [];
   const tabNote = decision ? tabInstruction(decision) : null;
   if (tabNote) notes.push(tabNote);
+  const appMenuNote = decision ? appMenuInstruction(decision) : null;
+  if (appMenuNote) notes.push(appMenuNote);
   if (decision?.creative_type) {
-    notes.push(`The person wants to make a ${decision.creative_type}${decision.creative_prompt ? `: ${decision.creative_prompt}` : ''}. Tell them they can make it in Art Studio from the menu.`);
+    notes.push(`The person wants to make a ${decision.creative_type}${decision.creative_prompt ? `: ${decision.creative_prompt}` : ''}. Tell them they can make it in Creative Studio from the menu.`);
   }
   if (decision?.inform) notes.push(decision.inform);
   const orchestratorNote = notes.length ? notes.join(' ') : null;
 
-  const messages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts, orchestratorNote });
+  const messages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts, orchestratorNote, language: lang });
 
   // TEMPORARY (Rose 2026-11-29): the primary model is Ernie while the
   // main model trains (see ROUTE_ALL_TO_ERNIE in model.mjs). Only after
@@ -522,7 +528,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
       // The fallback (Ernie) cannot read images either — sending it the
       // same messages would fail the same way. Answer from the words
       // instead, and say plainly the photo could not be read (below).
-      const textMessages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts.filter((a) => a.kind !== 'image'), orchestratorNote });
+      const textMessages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts.filter((a) => a.kind !== 'image'), orchestratorNote, language: lang });
       res = await invokeWithRetries(getFallbackModel(envObj), textMessages, { maxAttempts: 2 });
       activeMessages = textMessages;
       usedFallback = true;
@@ -604,17 +610,18 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
  * Same retrieval + prompt as chat(); the returned value is an async generator.
  * Usage: for await (const piece of chatStream({...})) process.stdout.write(piece);
  */
-export async function* chatStream({ userId = null, message, history = [], topK = 8, category = null, env = null } = {}) {
+export async function* chatStream({ userId = null, message, history = [], topK = 8, category = null, env = null, language = 'en' } = {}) {
   if (!message || !String(message).trim()) throw new Error('chatStream: message is required.');
   const envObj = getEnv(env);
+  const lang = language === 'es' ? 'es' : 'en';
   // TEMPORARY (Rose 2026-11-29): Ernie while the main model trains —
   // see ROUTE_ALL_TO_ERNIE in model.mjs.
   const model = getPrimaryModel(envObj);
 
-  const { gate, rag, journals, decision } = await gatherContext({ message, topK, category, userId, envObj, history });
+  const { gate, rag, journals, decision } = await gatherContext({ message, topK, category, userId, envObj, history, language: lang });
 
-  const streamNote = [decision ? tabInstruction(decision) : null, decision?.inform].filter(Boolean).join(' ') || null;
-  const messages = promptFor({ journals, rag, history, message, gate, orchestratorNote: streamNote });
+  const streamNote = [decision ? tabInstruction(decision) : null, decision ? appMenuInstruction(decision) : null, decision?.inform].filter(Boolean).join(' ') || null;
+  const messages = promptFor({ journals, rag, history, message, gate, orchestratorNote: streamNote, language: lang });
 
   const stream = await model.stream(messages);
   for await (const chunk of stream) {

@@ -15,16 +15,28 @@
 // cost. The tone and worldview live in the weights from the SFT, so the
 // system message does not re-teach them.
 //
-// The ONE exception is the orchestrator note — and only the two things
+// The ONE exception is the orchestrator note — and only the three things
 // Rose kept: (1) confirming something the server just saved for the
-// person, and (2) the Art Studio pointer, which fires ONLY when the
+// person, (2) the Creative Studio pointer, which fires ONLY when the
 // person asks to make an image, a song, or a video (Rose, 2026-11-28:
 // "I don't want those prompts in there! Only IF A USER makes an image
-// or a song."). The Address Book / tab suggestion and the plan
+// or a song."), and (3) the app-menu pointer, which fires ONLY when the
+// person is asking about the app itself — where to do or find something
+// in the app (Rose, 2026-11-30: the model should know the function of
+// the app, including the side menu, but not in a way that changes the
+// output). The Address Book / tab suggestion and the plan
 // suggestion are OUT — she removed them the same day. The note rides at
 // the end of the final user message, after the retrieved information,
 // as its own short instruction. Everything Muse added on its own
 // stays out.
+//
+// The language instruction is the second exception (Rose, 2026-11-30:
+// the app's Spanish switch only changed the menus — the model kept
+// answering in English). When the person's app language is Spanish, one
+// short line — "Answer in Spanish." — rides at the end of the final
+// user message, after the retrieved information. English turns get
+// nothing extra: the prompt is byte-identical to before. The decider's
+// question blocks get the same treatment (orchestrator.mjs).
 //
 // Token budget: rough estimate of ~4 characters per token. The persona
 // is never truncated; history goes first (oldest dropped), then the
@@ -83,8 +95,9 @@ function renderRag(chunks) {
  * question:" — followed by retrieved information only: the database
  * chunks, live web results when the live leg ran, and the journal.
  * After that, and only when present, the orchestrator note — Rose's own
- * prompts (save confirmation, Art Studio pointer when the person asks to
- * make something). Nothing else is added.
+ * prompts (save confirmation, Creative Studio pointer when the person asks to
+ * make something, app-menu pointer when the person asks about the app
+ * itself). Nothing else is added.
  *
  * @param {object} opts
  * @param {Array} [opts.journalUser] - personal journal entries [{ entryText, entryType, createdAt }]
@@ -99,9 +112,13 @@ function renderRag(chunks) {
  *   talks, with journals + history.
  * @param {number} [opts.maxContextTokens=6000] - token budget for system + user message + history
  * @param {string} [opts.orchestratorNote] - Rose's own prompts for this turn
- *   (save confirmation, Art Studio pointer when the person asks to make
- *   something). Appended after the retrieved information. Null when there
+ *   (save confirmation, Creative Studio pointer when the person asks to make
+ *   something, app-menu pointer when the person asks about the app itself).
+ *   Appended after the retrieved information. Null when there
  *   is nothing to say.
+ * @param {string} [opts.language='en'] - the person's app language
+ *   ('es' or 'en'). When 'es', one line — "Answer in Spanish." — rides
+ *   after the retrieved information. English turns get nothing extra.
  * @returns {import('@langchain/core/messages').BaseMessage[]} LangChain messages
  */
 export function buildChatPrompt({
@@ -124,6 +141,10 @@ export function buildChatPrompt({
   // person must be told. Rides at the end of the final user message,
   // after the retrieved information.
   orchestratorNote = null,
+  // The person's app language ('es' or 'en'). Spanish turns get one
+  // short line after the retrieved information; English turns get
+  // nothing extra.
+  language = 'en',
 } = {}) {
   const question = message !== null && message !== undefined ? String(message) : '';
 
@@ -154,6 +175,10 @@ export function buildChatPrompt({
     // instruction — never before the user's words, never in the system
     // prompt, and never mixed into the helper info.
     if (orchestratorNote) out += `\n\n${orchestratorNote}`;
+    // The person's app language: Spanish UI means the answer comes
+    // back in Spanish. English turns get nothing — the prompt stays
+    // byte-identical to before.
+    if (language === 'es') out += `\n\nAnswer in Spanish.`;
     return out;
   }
 

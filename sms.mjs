@@ -333,7 +333,7 @@ export async function handleIncomingSms(sql, { sender, text }, opts = {}) {
     const result = await loginUser(sql, { username: convo.pending_username, phrase: body });
     if (!result.ok) {
       // Identical generic message whether the username or the phrase was wrong:
-      // no enumeration, and the DB lockout in loginUser still applies.
+      // no enumeration. There is no lockout (Rose 2026-11-30).
       await clearConversation(sql, phone);
       logEvent('sms_login_failed', phone, {});
       return { phone, reply: GENERIC_FAILURE };

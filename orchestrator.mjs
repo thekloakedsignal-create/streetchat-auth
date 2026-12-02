@@ -73,15 +73,16 @@ Read the person's message and the recent conversation, then decide:
 9. save_appointment (object or null): only when the person explicitly asked to save an appointment, or said yes to saving one. { title, address, appt_at, notes } — appt_at must be a full date and time they gave, like "2026-12-02 10:00". If they did not give a date and time, null.
 10. save_goal (object or null): only when the person set a goal in this message. { title, kind } — kind is short-term unless they say long-term. Do not invent a goal they did not set.
 11. save_goal_steps (array of strings or null): when save_goal is set, 2 to 5 short steps to reach that goal, in plain words. Null otherwise.
-12. creative_type (string or null): image, music, or video — only when they ask to make one. Null otherwise.
+12. creative_type (string or null): image, music, or video — when they ask to make one, or ask for help making or writing one (help with songwriting, writing lyrics, making music). Null otherwise.
 13. creative_prompt (string or null): what they want made, in their words. Null otherwise.
 14. suggest_plan (true/false): true only when the person seems ready to make a plan and has not already been offered one. Never push a plan.
 15. needs_info (true/false): true only when the person asks for a resource AND a fact you need to find the right one is missing. False otherwise — never ask when the answer does not need the fact, and never ask for a fact already known.
 16. questions (array of strings or null): if needs_info is true, the questions in plain words — only the missing ones that matter for THIS resource. Work out from the request itself what would change which resource fits them: where they are, whether the resource has to fit a particular person or situation, or whether something rules some options out. Ask only for facts that would actually change the answer, and only facts that are missing. Never ask for a fact already known. Null when needs_info is false.
 17. inform (string or null): a short instruction for the model about something the person must be told, in plain words — what they must be told, not the words to say it in. Only when a rule says the person must be informed of something specific. The rule for now: when the person needs immediate shelter in Anaheim or Santa Ana, the model must be told to tell the person they must contact City Net to get into emergency shelter — City Net is the only way in, 100% definite, no self-referral, no walk-in. Anaheim City Net (714) 820-9090, Santa Ana City Net (714) 242-3706. Write the instruction with the number for their city. The Illumination Foundation shelter is only for people who are local; if the person is not local, the other option is the Yale Navigation Center, depending on availability, also through City Net. Null otherwise.
+18. app_menu (string or null): one of chat, threads, starred, studio, journal, documents, goals, contacts, calendar, peer — or null. Set it only when the person is asking about the app itself: where to do or find something in the app, or asking for help with something the app does. The menu, as the person sees it: Ask StreetChat, Threads, Starred (saved resources), Studio — the Creative Studio, where they make images, songs and videos; Journal; Important Documents; Goals; Address Book; Calendar; Peer advice. Null otherwise — never set it for a resource question or plain chat.
 
 Output ONLY a JSON object with exactly these keys, nothing else:
-{"needs_search": true, "search_query": "...", "needs_web": false, "web_query": null, "memory": null, "tab": null, "tab_text": null, "save_contact": null, "save_appointment": null, "save_goal": null, "save_goal_steps": null, "creative_type": null, "creative_prompt": null, "suggest_plan": false, "needs_info": false, "questions": null, "inform": null}`;
+{"needs_search": true, "search_query": "...", "needs_web": false, "web_query": null, "memory": null, "tab": null, "tab_text": null, "save_contact": null, "save_appointment": null, "save_goal": null, "save_goal_steps": null, "creative_type": null, "creative_prompt": null, "suggest_plan": false, "needs_info": false, "questions": null, "inform": null, "app_menu": null}`;
 
 const EMPTY_DECISION = {
   needs_search: false,
@@ -101,6 +102,7 @@ const EMPTY_DECISION = {
   needs_info: false,
   questions: null,
   inform: null,
+  app_menu: null,
 };
 
 function asBool(v, fallback) {
@@ -158,6 +160,7 @@ export function parseOrchestratorJson(text, message) {
     needs_info: asBool(parsed.needs_info, false),
     questions: asBool(parsed.needs_info, false) ? asStringArray(parsed.questions) : null,
     inform: asText(parsed.inform),
+    app_menu: asText(parsed.app_menu),
   };
 }
 
@@ -166,7 +169,7 @@ export function parseOrchestratorJson(text, message) {
  * @returns {Promise<object>} the decision, with every key present.
  * @throws when the orchestrator model cannot be reached (the caller falls back to the gate).
  */
-export async function decide({ message, history = [], facts = [], env = null, model = null } = {}) {
+export async function decide({ message, history = [], facts = [], env = null, model = null, language = 'en' } = {}) {
   if (!message || !String(message).trim()) throw new Error('decide: message is required.');
   const llm = model ?? getOrchestratorModel(env);
   const turns = (Array.isArray(history) ? history : []).slice(-6)
@@ -182,7 +185,10 @@ export async function decide({ message, history = [], facts = [], env = null, mo
   const knownBlock = known.length
     ? `What we already know about this person (do not ask for these again):\n${known.map((k) => `- ${k}`).join('\n')}\n\n`
     : '';
-  const userContent = `${knownBlock}${turns ? `Recent conversation:\n${turns}\n\n` : ''}New message: ${String(message)}`;
+  // The person's app language: Spanish UI means any questions the
+  // decider asks come back in Spanish. English turns get nothing extra.
+  const langLine = language === 'es' ? '\n\nThe person is using Spanish — write the questions in Spanish.' : '';
+  const userContent = `${knownBlock}${turns ? `Recent conversation:\n${turns}\n\n` : ''}New message: ${String(message)}${langLine}`;
   const res = await invokeWithRetries(
     llm,
     [
@@ -273,7 +279,7 @@ export async function runSaves({ sql, userId = null, decision, env = null } = {}
  * itself says so in its own voice. Returns null otherwise. (The tab
  * and plan suggestions used to ride here too; Rose removed them
  * 2026-11-28 — the model is not asked to suggest saving or planning.
- * The Art Studio pointer lives in chat.mjs, and only when the person
+ * The Creative Studio pointer lives in chat.mjs, and only when the person
  * asks to make an image, a song, or a video.)
  */
 export function tabInstruction(decision) {
@@ -284,4 +290,36 @@ export function tabInstruction(decision) {
     return `You just saved that ${what} for them. Say so plainly in one short sentence, then carry on with your answer.`;
   }
   return null;
+}
+
+// The menu, as the person sees it — the labels on the side menu and the
+// view headings. The decider names one of these keys (app_menu); this
+// turns it into the short pointer the main model gets, on that turn only.
+const APP_MENU_LABELS = {
+  chat: 'Ask StreetChat',
+  threads: 'Threads',
+  starred: 'Starred',
+  studio: 'Creative Studio',
+  journal: 'Journal',
+  documents: 'Important Documents',
+  goals: 'Goals',
+  contacts: 'Address Book',
+  calendar: 'Calendar',
+  peer: 'Peer advice',
+};
+
+/**
+ * The app pointer: when the person is asking about the app itself, tell
+ * the main model which menu item to point them to. Rides only on those
+ * turns — on every other turn it returns null and the prompt is exactly
+ * as it was. When the person asked to make something, the creative
+ * pointer in chat.mjs already names the studio, so this stays quiet
+ * rather than saying the same thing twice.
+ */
+export function appMenuInstruction(decision) {
+  if (!decision || !decision.app_menu) return null;
+  if (decision.creative_type) return null;
+  const label = APP_MENU_LABELS[String(decision.app_menu).trim()];
+  if (!label) return null;
+  return `The person is asking about the app itself. Tell them that's in ${label}, from the menu.`;
 }

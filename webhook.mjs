@@ -451,7 +451,7 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
         const result = await loginUser(sql, { username: body.username, phrase: body.phrase });
         if (!result.ok) {
           // loginUser already returns the exact generic message on every
-          // failure (unknown user, wrong phrase, locked). Never echo the
+          // failure (unknown user, wrong phrase). Never echo the
           // phrase or the hash back.
           sendJson(res, 401, { error: result.error });
           return;
@@ -512,6 +512,7 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           return;
         }
         const history = Array.isArray(body.history) ? body.history : [];
+        const language = body.language === 'es' ? 'es' : 'en';
         const user = await getUserById(sql, session.userId);
         // Threads: the page sends the thread this turn belongs to, or
         // nothing for a fresh chat. A fresh chat starts a new thread,
@@ -523,7 +524,7 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
         if (askedThreadId) thread = await getThread(sql, session.userId, askedThreadId);
         if (!thread) thread = await createThread(sql, session.userId, message);
         const threadId = thread.id;
-        const out = await chatFn({ userId: session.userId, message, history, attachments });
+        const out = await chatFn({ userId: session.userId, message, history, attachments, language });
         const reply = out.reply;
         // Journal in the background: the reply is already in hand, and a
         // journaling failure must never fail the chat response. A questions
@@ -608,7 +609,7 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
         return;
       }
 
-      // --- Anonymous chat: POST /api/chat-anon {message, history} ---
+      // --- Anonymous chat: POST /api/chat-anon {message, history, language} ---
       // No account, no login. The model still answers from the RAG (the
       // same chat() with userId null — no personal journal, no personal
       // data). Nothing is journaled and nothing is saved: there is no
@@ -631,7 +632,8 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           return;
         }
         const history = Array.isArray(body.history) ? body.history : [];
-        const out = await chatFn({ userId: null, message, history, attachments });
+        const language = body.language === 'es' ? 'es' : 'en';
+        const out = await chatFn({ userId: null, message, history, attachments, language });
         sendJson(res, 200, {
           reply: out.reply,
           questions: out.questions ?? null,

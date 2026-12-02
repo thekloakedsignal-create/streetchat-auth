@@ -7,8 +7,6 @@
 import argon2 from 'argon2';
 
 export const GENERIC_FAILURE = 'Invalid username or personal phrase.';
-const MAX_FAILED_ATTEMPTS = 5;
-const LOCKOUT_MINUTES = 15;
 // Secret phrase rule (Rose, 2026-11-27): 8-20 characters, easy for the
 // person to remember, hard for anyone else to guess.
 export const MIN_PHRASE_LENGTH = 8;
@@ -148,12 +146,14 @@ export async function getHintQuestion(sql, username) {
 /**
  * Log in. Input username is matched case-insensitively.
  * Always returns the same generic message on failure, whether the username
- * does not exist, the phrase is wrong, or the account is temporarily locked.
+ * does not exist or the phrase is wrong. There is no lockout: a wrong
+ * phrase never blocks later tries (Rose 2026-11-30 — she never asked for a
+ * lockout and does not want one).
  */
 export async function loginUser(sql, { username, phrase }) {
   const key = usernameKey(username);
   const rows = await sql`
-    SELECT id, username, display_name, password_hash, status, failed_attempts, locked_until
+    SELECT id, username, display_name, password_hash, status
     FROM users WHERE REPLACE(LOWER(username), ' ', '') = ${key}`;
   // Ambiguous (more than one account strips to the same key) is treated
   // like unknown: generic failure, no account reached by mistake.
@@ -164,9 +164,6 @@ export async function loginUser(sql, { username, phrase }) {
     return { ok: false, error: GENERIC_FAILURE };
   }
   if (user.status !== 'active') return { ok: false, error: GENERIC_FAILURE };
-  if (user.locked_until && new Date(user.locked_until) > new Date()) {
-    return { ok: false, error: GENERIC_FAILURE };
-  }
 
   let valid = false;
   try {
@@ -176,23 +173,11 @@ export async function loginUser(sql, { username, phrase }) {
   }
 
   if (!valid) {
-    const attempts = (user.failed_attempts || 0) + 1;
-    if (attempts >= MAX_FAILED_ATTEMPTS) {
-      await sql`
-        UPDATE users SET failed_attempts = ${attempts},
-          locked_until = now() + (${LOCKOUT_MINUTES} || ' minutes')::interval,
-          updated_at = now() WHERE id = ${user.id}`;
-    } else {
-      await sql`
-        UPDATE users SET failed_attempts = ${attempts}, updated_at = now()
-        WHERE id = ${user.id}`;
-    }
     return { ok: false, error: GENERIC_FAILURE };
   }
 
   await sql`
-    UPDATE users SET failed_attempts = 0, locked_until = NULL,
-      last_login_at = now(), updated_at = now() WHERE id = ${user.id}`;
+    UPDATE users SET last_login_at = now(), updated_at = now() WHERE id = ${user.id}`;
   return {
     ok: true,
     user: { id: user.id, username: user.username, displayName: user.display_name },

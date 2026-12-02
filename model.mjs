@@ -39,7 +39,10 @@ export function getFeatherlessModel(envOverrides, opts = {}) {
     // answer, and the thinking eats tokens too. At 1024 the visible
     // answer was cut off mid-phone-number. The think block is stripped
     // by cleanReply() in chat.mjs, so only the answer reaches the user.
-    maxTokens: opts.maxTokens ?? 2048,
+    // Raised to 8000 (Rose 2026-12-01): a reasoning model can eat the
+    // whole 2048 budget on thinking and come back with an empty answer,
+    // which the app turns into "Sorry, I couldn't get an answer."
+    maxTokens: opts.maxTokens ?? 8000,
     // The fine-tuned model sometimes degenerates into repeating a
     // punctuation mark ("!!!!...") instead of stopping. A frequency
     // penalty suppresses that loop; see also cleanReply() in chat.mjs,
@@ -139,7 +142,11 @@ export function getFallbackModel(envOverrides, opts = {}) {
     apiKey,
     model,
     temperature: opts.temperature ?? 0.7,
-    maxTokens: opts.maxTokens ?? 2048,
+    // 8000 (Rose 2026-12-01): the main model is a reasoning model — its
+    // thinking eats tokens before the answer is written, and at 2048 the
+    // reply came back empty, which the app turns into "Sorry, I couldn't
+    // get an answer." Same fix the decider got at 700 -> 8000.
+    maxTokens: opts.maxTokens ?? 8000,
   });
 }
 

@@ -1428,17 +1428,6 @@
           if(recog){ try{ recog.stop(); }catch(e){} }
           listening=false; starting=false; clearStartWatchdog(); paintTalk();
         }
-        /* The recognition error, in words: the old handler showed one
-           message for every failure, so a blocked microphone and a
-           microphone that stopped before it started looked identical. */
-        function voiceErrorText(code){
-          var es=currentLang==='es';
-          if(code==='not-allowed') return es ? 'El micrófono está bloqueado para este sitio — actívalo en los ajustes del navegador y toca de nuevo.' : 'The microphone is blocked for this site — turn it on in the browser settings and tap again.';
-          if(code==='network') return es ? 'No se pudo conectar con el servicio de voz — revisa la conexión y toca de nuevo.' : "Couldn't reach the voice service — check the connection and tap again.";
-          if(code==='aborted') return es ? 'El micrófono se detuvo antes de empezar — toca de nuevo.' : 'The microphone stopped before it started — tap again.';
-          if(code==='audio-capture') return es ? 'No se encontró micrófono.' : 'No microphone was found.';
-          return es ? 'No se escuchó nada — toca de nuevo e inténtalo otra vez.' : "Didn't catch that — tap again and try once more.";
-        }
         micBtn.addEventListener('click', function(){
           if(listening){ stopTalk(); voiceStatus.textContent=''; return; }
           if(starting){ return; }
@@ -1453,22 +1442,25 @@
              engine can settle. */
           stopSpokenAudio();
           var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-          if(!SR){ voiceStatus.textContent = currentLang==='es' ? 'Hablar para escribir no funciona en este navegador — pero sí puedes elegir la voz en el menú y tocar Escuchar en cualquier respuesta.' : "Voice typing isn't supported in this browser — you can still pick a voice in the menu and tap Listen on any answer."; return; }
+          /* No error text on the interface, ever — a failure is logged
+             to the console and the mic simply resets so it can be
+             tapped again. */
+          if(!SR){ try{ console.warn('StreetChat voice: speech recognition not supported in this browser'); }catch(e){} return; }
           var synthSpeaking=false;
           try{ synthSpeaking=('speechSynthesis' in window) && window.speechSynthesis.speaking; }catch(e){}
           if(synthSpeaking){ try{ window.speechSynthesis.cancel(); }catch(e){} }
           var r;
-          try{ r=new SR(); }catch(e){ voiceStatus.textContent = currentLang==='es' ? 'El micrófono no pudo empezar — revisa el permiso del micrófono.' : "The microphone couldn't start — check the microphone permission."; return; }
+          try{ r=new SR(); }catch(e){ try{ console.error('StreetChat voice: could not start recognition', e); }catch(err){} return; }
           recog=r;
           recog.lang = currentLang==='es' ? 'es-MX' : 'en-US';
           recog.interimResults=false;
           starting=true;
           voiceStatus.textContent = currentLang==='es' ? 'Empezando el micrófono…' : 'Starting the microphone…';
           /* If listening never starts and no error fires either, the
-             mic is stuck, not listening — say so after 4 seconds
-             instead of leaving it silent. */
+             mic is stuck — reset quietly after 4 seconds and log it,
+             so the button works again on the next tap. */
           clearStartWatchdog();
-          startWatchdog=setTimeout(function(){ if(starting){ starting=false; try{ recog.stop(); }catch(e){} voiceStatus.textContent=voiceErrorText('aborted'); } }, 4000);
+          startWatchdog=setTimeout(function(){ if(starting){ starting=false; try{ recog.stop(); }catch(e){} voiceStatus.textContent=''; try{ console.warn('StreetChat voice: recognition never started'); }catch(err){} } }, 4000);
           recog.onstart=function(){ starting=false; clearStartWatchdog(); listening=true; paintTalk(); voiceStatus.textContent = currentLang==='es' ? 'Escuchando… di tu pregunta.' : 'Listening… say your question.'; };
           recog.onresult=function(ev){
             var said='';
@@ -1476,9 +1468,9 @@
             said=said.trim();
             if(said){ voiceStatus.textContent=''; ask(said, null, true); }
           };
-          recog.onerror=function(ev){ starting=false; clearStartWatchdog(); listening=false; paintTalk(); voiceStatus.textContent=voiceErrorText(ev && ev.error); };
+          recog.onerror=function(ev){ starting=false; clearStartWatchdog(); listening=false; paintTalk(); voiceStatus.textContent=''; try{ console.error('StreetChat voice recognition error:', ev && ev.error); }catch(e){} };
           recog.onend=function(){ starting=false; clearStartWatchdog(); listening=false; paintTalk(); };
-          function doStart(){ try{ recog.start(); }catch(e){ starting=false; clearStartWatchdog(); voiceStatus.textContent = currentLang==='es' ? 'El micrófono no pudo empezar — revisa el permiso del micrófono.' : "The microphone couldn't start — check the microphone permission."; } }
+          function doStart(){ try{ recog.start(); }catch(e){ starting=false; clearStartWatchdog(); voiceStatus.textContent=''; try{ console.error('StreetChat voice: could not start recognition', e); }catch(err){} } }
           if(synthSpeaking){ setTimeout(doStart, 500); } else { doStart(); }
         });
 

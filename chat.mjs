@@ -41,7 +41,7 @@
 import { loadEnv } from './env.mjs';
 import { retrieveRagWithLive, tavilySearch } from './live.mjs';
 import { needsRetrieval } from './gate.mjs';
-import { decide, runSaves, tabInstruction, appMenuInstruction } from './orchestrator.mjs';
+import { decide, getProfileFacts, runSaves, tabInstruction, appMenuInstruction } from './orchestrator.mjs';
 import { buildChatPrompt } from './prompt.mjs';
 import { getJournalContext } from './journals.mjs';
 import { getFallbackModel, getPrimaryModel, getImageModel, fallbackAvailable, invokeWithRetries } from './model.mjs';
@@ -181,11 +181,14 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
     const journals = await safeJournalContext({ userId, queryText: message, envObj });
     return { gate: { retrieve: false, reason: 'attachment-only' }, rag: null, journals, decision: null };
   }
-  // Known facts first: what the app already remembers about this person
-  // (private journal), so the decider asks only for what is actually
-  // missing. Safe: a journal failure just means no known facts, never a
-  // failed turn.
+  // Known facts first: the person's PROFILE (city, age, pets, name) —
+  // the decider writes its search query from the prompt and the profile.
+  // Journal notes are NOT decider facts: they are for conversation and
+  // relational maintenance, and feed the main model's prompt instead
+  // (knownJournals, returned below). A profile failure just means no
+  // known facts, never a failed turn.
   const knownJournals = await safeJournalContext({ userId, queryText: message, envObj });
+  const profileFacts = await getProfileFacts({ userId, env: envObj });
   // Orchestrator first. On any failure, fall back to the gate.
   let decision = null;
   // Step 1-4: if this message answers the decider's questions, hand
@@ -195,7 +198,7 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
   const decideMessage = answered ? `Original request: ${answered.request}\nAnswers: ${String(message)}` : message;
   const decideHistory = answered ? answered.historyBefore : history;
   try {
-    decision = await decide({ message: decideMessage, history: decideHistory, facts: knownJournals.personal, env: envObj, language });
+    decision = await decide({ message: decideMessage, history: decideHistory, facts: profileFacts, env: envObj, language });
   } catch (e) {
     console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_failed', error: String(e?.message ?? e).slice(0, 200) }));
     decision = null;

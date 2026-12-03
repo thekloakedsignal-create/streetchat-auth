@@ -32,6 +32,7 @@
 //
 // The trained-on system prompt for the main model lives in prompt.mjs
 // and is untouched by this file. This file never talks to the person.
+import { neon } from '@neondatabase/serverless';
 import { loadEnv } from './env.mjs';
 import { invokeWithRetries, createOpenRouterModel } from './model.mjs';
 import { writeJournalEntry, containsPersonalData } from './journals.mjs';
@@ -71,7 +72,7 @@ export const ORCHESTRATOR_SYSTEM_PROMPT = `You are the backend agent for StreetC
 Read the person's message and the recent conversation, then decide:
 
 1. needs_search (true/false): is the person asking for something concrete in the real world that they need — a thing, a place, a service, help getting something done, or the information they need to get it (an address, a phone number, hours)? Decide from what they mean. True only when they are asking for something like that. False for everything else: plain chat, joking, venting, feelings, brainstorming, questions about the app itself. Judge the NEW message on its own: if the person changes the subject, the old question does not carry forward — a joke after a resource question is a joke, not another resource question. When the message is not clearly asking for something concrete they need, say false. Never search by default.
-2. search_query (string or null): if needs_search is true, write in plain words exactly what the embedding model should pull. Not the whole message — the thing to look up. Example: "free Narcan in Orange County" or "pet-friendly shelter Anaheim". Null when needs_search is false.
+2. search_query (string or null): if needs_search is true, write in plain words exactly what the embedding model should pull. Not the whole message — the thing to look up. Example: "free Narcan in Orange County" or "pet-friendly shelter Anaheim". When the person's profile gives a fact that narrows the search — their city, their age, a pet — put it in the query: a free-meal question from someone in Anaheim is "free meals Anaheim", not "free meals Orange County". Null when needs_search is false.
 3. needs_web (true/false): true only when the database is probably not enough — the answer may have changed, or it is about something new, hours, or a live listing. False otherwise.
 4. web_query (string or null): if needs_web is true, the web search query in plain words. Null otherwise.
 5. memory (string or null): one short plain sentence worth remembering about this person, or one generally true thing learned. Null when nothing is worth remembering. Never invent anything they did not say. Never include a phone number, address, or full name in a general memory. Remember any fact they state that would change which resource fits them — work it out from what they said, not from a fixed list: where they are, what they can or cannot use, what is true about their situation.
@@ -173,6 +174,37 @@ export function parseOrchestratorJson(text, message) {
 }
 
 /**
+ * The decider's facts come from the person's PROFILE row, not from
+ * journal notes. Journal notes are for conversation and relational
+ * maintenance — they feed the main model's prompt. The search query is
+ * a different function: it is written from the prompt and the profile.
+ * Returns plain fact strings ("lives in Anaheim", "age 44"). A lookup
+ * failure, or no signed-in user, means no known facts — never a failed
+ * turn, and never journal notes as a substitute.
+ */
+export async function getProfileFacts({ userId = null, env = null } = {}) {
+  if (!userId) return [];
+  try {
+    const e = { ...loadEnv(), ...(env ?? {}) };
+    if (!e.DATABASE_URL) return [];
+    const sql = neon(e.DATABASE_URL);
+    const rows = await sql`SELECT display_name, nickname, age, pets, city FROM users WHERE id = ${userId}`;
+    const p = rows[0];
+    if (!p) return [];
+    const facts = [];
+    if (p.display_name) facts.push(`name is ${p.display_name}`);
+    if (p.nickname && p.nickname !== p.display_name) facts.push(`goes by ${p.nickname}`);
+    if (p.city) facts.push(`lives in ${p.city}`);
+    if (p.age !== null && p.age !== undefined) facts.push(`age ${p.age}`);
+    if (p.pets) facts.push(`pets: ${p.pets}`);
+    return facts;
+  } catch (err) {
+    console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'profile_facts_failed', error: String(err?.message ?? err).slice(0, 200) }));
+    return [];
+  }
+}
+
+/**
  * Ask Ernie to decide what to do with one message.
  * @returns {Promise<object>} the decision, with every key present.
  * @throws when the orchestrator model cannot be reached (the caller falls back to the gate).
@@ -183,15 +215,16 @@ export async function decide({ message, history = [], facts = [], env = null, mo
   const turns = (Array.isArray(history) ? history : []).slice(-6)
     .map((t) => `${t.role === 'assistant' ? 'StreetChat' : 'Person'}: ${t.content}`)
     .join('\n');
-  // What the app already knows about this person (private journal, backend
-  // only) — so the decider asks only for facts that are actually missing.
-  // Journal entries carry entryText; plain strings are accepted too.
+  // What the app already knows about this person from their profile
+  // (do not ask for these again). Profile facts only — never journal
+  // notes; the journal is for conversation, not for deciding.
+  // Plain strings are accepted, as are entries carrying entryText.
   const known = (Array.isArray(facts) ? facts : [])
     .map((f) => String(f?.entryText ?? f?.text ?? f ?? '').trim())
     .filter(Boolean)
     .slice(0, 5);
   const knownBlock = known.length
-    ? `What we already know about this person (do not ask for these again):\n${known.map((k) => `- ${k}`).join('\n')}\n\n`
+    ? `What we already know about this person from their profile (do not ask for these again):\n${known.map((k) => `- ${k}`).join('\n')}\n\n`
     : '';
   // The person's app language: Spanish UI means any questions the
   // decider asks come back in Spanish. English turns get nothing extra.

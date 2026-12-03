@@ -106,7 +106,7 @@
       .drawer { position:fixed; top:0; left:0; bottom:0; width:min(86vw,330px); background:var(--drawer-bg); color:var(--drawer-ink); z-index:50; transform:translateX(-102%); transition:transform .24s ease; display:flex; flex-direction:column; box-shadow:8px 0 32px rgba(0,0,0,.25); }
       .drawer.open{transform:translateX(0)}
       .drawer-head { padding:18px 18px 14px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:flex-start; }
-      .avatar { width:46px; height:46px; border-radius:0; background:#000; color:#fff; border:2px solid var(--magenta); display:grid; place-items:center; font-weight:800; flex-shrink:0; font-size:1.05rem; }
+      .avatar { width:46px; height:46px; border-radius:50% !important; background:#000; color:#fff; border:2px solid var(--magenta); display:grid; place-items:center; font-weight:800; flex-shrink:0; font-size:1.05rem; }
       .drawer-head h3{margin:0; font-size:1.05rem; line-height:1.2}
       .drawer-head p{margin:3px 0 0; color:var(--muted); font-size:.86rem; line-height:1.4}
       .drawer-close{margin-left:auto; width:40px; height:40px; border-radius:0; border:1px solid var(--line); background:var(--surface); color:var(--ink); font-size:1.1rem; cursor:pointer; flex-shrink:0}
@@ -759,6 +759,7 @@
         </div>
         <div class="drawer-lang" id="drawerLang" hidden><div class="seg" role="group" aria-label="Language / Idioma"><button type="button" data-lang-btn="en" class="active">EN</button><button type="button" data-lang-btn="es">ES</button></div></div>
         <nav class="drawer-nav" id="drawerNav">
+          <button class="nav-item" type="button" data-view="profile"><span class="nav-icon">👤</span><span class="nav-text"><b>Profile</b></span></button>
           <button class="nav-item active" type="button" data-view="chat"><span class="nav-icon">💬</span><span class="nav-text"><b>Ask StreetChat</b></span></button>
           <button class="nav-item" type="button" data-view="threads"><span class="nav-icon">🧵</span><span class="nav-text"><b>Threads</b></span></button>
           <button class="nav-item" type="button" data-view="starred"><span class="nav-icon">★</span><span class="nav-text"><b>Starred</b></span></button>
@@ -768,7 +769,6 @@
           <button class="nav-item" type="button" data-view="goals"><span class="nav-icon">◎</span><span class="nav-text"><b>Goals</b></span></button>
           <button class="nav-item" type="button" data-view="contacts"><span class="nav-icon">◉</span><span class="nav-text"><b>Address Book</b></span></button>
           <button class="nav-item" type="button" data-view="calendar"><span class="nav-icon">▦</span><span class="nav-text"><b>Calendar</b></span></button>
-          <button class="nav-item" type="button" data-view="profile"><span class="nav-icon">👤</span><span class="nav-text"><b>Profile</b></span></button>
           <button class="nav-item" type="button" data-view="peer"><span class="nav-icon">🗣</span><span class="nav-text"><b>Peer advice</b></span></button>
           <button class="nav-item" type="button" id="logoutBtn" hidden><span class="nav-icon">🚪</span><span class="nav-text"><b>Log out</b></span></button>
         </nav>
@@ -954,7 +954,7 @@
           <div class="view-head"><div><h2>Profile</h2><p class="muted">Optional — fill in only what you want StreetChat to know. It stays on your account, only you can see it.</p></div></div>
           <div class="card">
             <div class="row" style="align-items:center">
-              <img id="profilePhotoPreview" class="avatar" alt="" hidden style="width:72px;height:72px" />
+              <img id="profilePhotoPreview" class="avatar auto" alt="" hidden style="width:72px;height:72px" />
               <div class="auto"><label for="profilePhotoInput">Profile photo</label><input id="profilePhotoInput" type="file" accept="image/*" />
               <div class="row" style="margin-top:6px"><button class="btn ghost small auto" id="profilePhotoRemove" type="button">Remove photo</button></div></div>
             </div>
@@ -968,7 +968,7 @@
               <div><label for="profilePets">Pets</label><input id="profilePets" placeholder="e.g. a dog" /></div>
               <div><span class="pref-label">Appearance</span><div class="seg" role="group" aria-label="Appearance"><button type="button" data-theme-btn="light">Light</button><button type="button" data-theme-btn="dark">Dark</button></div></div>
               <div><span class="pref-label">Language</span><div class="seg" role="group" aria-label="Language"><button type="button" data-lang-btn="en">English</button><button type="button" data-lang-btn="es">Español</button></div></div>
-              <div><span class="pref-label">Voice</span><div class="seg" role="group" aria-label="Voice"><button type="button" data-voice-btn="one" data-i18n="voice1">Voice 1</button><button type="button" data-voice-btn="two" data-i18n="voice2">Voice 2</button></div></div>
+              <div><span class="pref-label">Voice</span><div class="seg" role="group" aria-label="Voice"><button type="button" data-voice-btn="one" data-i18n="voice1">Male</button><button type="button" data-voice-btn="two" data-i18n="voice2">Female</button></div></div>
               <div class="row"><div class="auto"><button class="btn" type="submit">Save profile</button></div></div>
               <p class="form-note" id="profileNote" role="status"></p>
             </form>
@@ -1160,7 +1160,7 @@
 
         /* ===== Drawer & view switching ===== */
         var drawer=document.getElementById('drawer'), backdrop=document.getElementById('drawerBackdrop'), menuBtn=document.getElementById('menuBtn');
-        var viewNames=['chat','threads','starred','studio','journal','documents','goals','contacts','calendar','profile','peer'];
+        var viewNames=['profile','chat','threads','starred','studio','journal','documents','goals','contacts','calendar','peer'];
         function openDrawer(){ drawer.classList.add('open'); backdrop.classList.add('open'); drawer.setAttribute('aria-hidden','false'); menuBtn.setAttribute('aria-expanded','true'); var dl=document.getElementById('drawerLang'); if(dl) dl.hidden = !signedIn; }
         function closeDrawer(){ drawer.classList.remove('open'); backdrop.classList.remove('open'); drawer.setAttribute('aria-hidden','true'); menuBtn.setAttribute('aria-expanded','false'); }
         menuBtn.addEventListener('click', openDrawer);
@@ -1262,11 +1262,11 @@
           });
         });
 
-        /* ===== Language & Voice (English / Español · Voice 1 / Voice 2) ===== */
+        /* ===== Language & Voice (English / Español · Male / Female) ===== */
         var currentLang='en', currentVoice='1';
         var STR={
-          en:{voice1:'Voice 1',voice2:'Voice 2',login:'Login',textSms:'Text (SMS)',smsNote:'Text StreetChat from any phone that can text:',smsNote2:'Same account, same help — by text. Standard message rates may apply.',home:'← Home',language:'Language',voice:'Voice',drawerTitle:'Your StreetChat',drawerSub:'Your saved help, journal, goals & people — in one place.',askAnything:'Ask anything',askSub:'Shelter tonight, a bus route, food today, help filling out a benefits form — ask in your own words, in English or Spanish. Tap Menu for your starred resources, journal, goals, contacts and calendar.',commonAsk:'Common things people ask',keyNumbers:'Key numbers',hearSample:'▶ Hear a sample',stop:'Stop',listen:'🔊 Listen',send:'Send',voiceMode:'Voice mode',voiceHint:'Pick the voice that reads answers out loud — then tap “Tap to talk” and say your question, or tap Listen on any answer.',tapTalk:'🎤 Tap to talk',choiceTitle:'Chat with an account, or anonymously?',choiceText:'Would you like to create an account or log in, or continue chatting anonymously?',choiceCreate:'Create account',choiceLogin:'Log in',choiceAnon:'Continue anonymously',choiceNote:'Anonymous chat is not saved — no journal, no saved help. Create an account to keep them.',smsTermsTitle:'Text messages — the terms',smsTermsIntro:'Before you chat, here are the SMS Terms & Privacy Policy. You only see this once for this account.',smsTermsLater:'Not now',smsTermsGo:'I understand — continue',anonGreeting:"You're chatting anonymously — nothing is saved. Ask me about shelter, food, rides, benefits, pets, or how to file a complaint. Create an account any time to save your help and journal.",loginToUse:'Log in to use this feature.'},
-          es:{voice1:'Voice 1',voice2:'Voice 2',login:'Iniciar sesión',textSms:'Texto (SMS)',smsNote:'Manda un texto a StreetChat desde cualquier teléfono que pueda mandar textos:',smsNote2:'La misma cuenta, la misma ayuda — por texto. Pueden aplicar tarifas de mensajes.',home:'← Inicio',language:'Idioma',voice:'Voz',drawerTitle:'Tu StreetChat',drawerSub:'Tu ayuda guardada, diario, metas y contactos — en un solo lugar.',askAnything:'Pregunta lo que sea',askSub:'Refugio esta noche, una ruta de autobús, comida hoy, ayuda con un formulario de beneficios — pregunta con tus propias palabras, en inglés o español. Toca Menú para tus recursos guardados, diario, metas, contactos y calendario.',commonAsk:'Lo que la gente pregunta seguido',keyNumbers:'Números clave',hearSample:'▶ Escuchar una muestra',stop:'Parar',listen:'🔊 Escuchar',send:'Enviar',voiceMode:'Modo de voz',voiceHint:'Elige la voz que lee las respuestas en voz alta — luego toca “Toca para hablar” y di tu pregunta, o toca Escuchar en cualquier respuesta.',tapTalk:'🎤 Toca para hablar',choiceTitle:'¿Chatear con una cuenta, o de forma anónima?',choiceText:'¿Quieres crear una cuenta o iniciar sesión, o seguir chateando de forma anónima?',choiceCreate:'Crear cuenta',choiceLogin:'Iniciar sesión',choiceAnon:'Seguir de forma anónima',choiceNote:'El chat anónimo no se guarda — ni diario, ni ayuda guardada. Crea una cuenta para guardarlos.',smsTermsTitle:'Mensajes de texto — los términos',smsTermsIntro:'Antes de chatear, estos son los Términos y Política de Privacidad de SMS. Solo los ves una vez para esta cuenta.',smsTermsLater:'Ahora no',smsTermsGo:'Entendido — continuar',anonGreeting:'Estás chateando de forma anónima — nada se guarda. Pregúntame sobre refugio, comida, transporte, beneficios, mascotas o cómo presentar una queja. Crea una cuenta cuando quieras para guardar tu ayuda y tu diario.',loginToUse:'Inicia sesión para usar esta función.'}
+          en:{voice1:'Male',voice2:'Female',login:'Login',textSms:'Text (SMS)',smsNote:'Text StreetChat from any phone that can text:',smsNote2:'Same account, same help — by text. Standard message rates may apply.',home:'← Home',language:'Language',voice:'Voice',drawerTitle:'Your StreetChat',drawerSub:'Your saved help, journal, goals & people — in one place.',askAnything:'Ask anything',askSub:'Shelter tonight, a bus route, food today, help filling out a benefits form — ask in your own words, in English or Spanish. Tap Menu for your starred resources, journal, goals, contacts and calendar.',commonAsk:'Common things people ask',keyNumbers:'Key numbers',hearSample:'▶ Hear a sample',stop:'Stop',listen:'🔊 Listen',send:'Send',voiceMode:'Voice mode',voiceHint:'Pick the voice that reads answers out loud — then tap “Tap to talk” and say your question, or tap Listen on any answer.',tapTalk:'🎤 Tap to talk',choiceTitle:'Chat with an account, or anonymously?',choiceText:'Would you like to create an account or log in, or continue chatting anonymously?',choiceCreate:'Create account',choiceLogin:'Log in',choiceAnon:'Continue anonymously',choiceNote:'Anonymous chat is not saved — no journal, no saved help. Create an account to keep them.',smsTermsTitle:'Text messages — the terms',smsTermsIntro:'Before you chat, here are the SMS Terms & Privacy Policy. You only see this once for this account.',smsTermsLater:'Not now',smsTermsGo:'I understand — continue',anonGreeting:"You're chatting anonymously — nothing is saved. Ask me about shelter, food, rides, benefits, pets, or how to file a complaint. Create an account any time to save your help and journal.",loginToUse:'Log in to use this feature.'},
+          es:{voice1:'Masculina',voice2:'Femenina',login:'Iniciar sesión',textSms:'Texto (SMS)',smsNote:'Manda un texto a StreetChat desde cualquier teléfono que pueda mandar textos:',smsNote2:'La misma cuenta, la misma ayuda — por texto. Pueden aplicar tarifas de mensajes.',home:'← Inicio',language:'Idioma',voice:'Voz',drawerTitle:'Tu StreetChat',drawerSub:'Tu ayuda guardada, diario, metas y contactos — en un solo lugar.',askAnything:'Pregunta lo que sea',askSub:'Refugio esta noche, una ruta de autobús, comida hoy, ayuda con un formulario de beneficios — pregunta con tus propias palabras, en inglés o español. Toca Menú para tus recursos guardados, diario, metas, contactos y calendario.',commonAsk:'Lo que la gente pregunta seguido',keyNumbers:'Números clave',hearSample:'▶ Escuchar una muestra',stop:'Parar',listen:'🔊 Escuchar',send:'Enviar',voiceMode:'Modo de voz',voiceHint:'Elige la voz que lee las respuestas en voz alta — luego toca “Toca para hablar” y di tu pregunta, o toca Escuchar en cualquier respuesta.',tapTalk:'🎤 Toca para hablar',choiceTitle:'¿Chatear con una cuenta, o de forma anónima?',choiceText:'¿Quieres crear una cuenta o iniciar sesión, o seguir chateando de forma anónima?',choiceCreate:'Crear cuenta',choiceLogin:'Iniciar sesión',choiceAnon:'Seguir de forma anónima',choiceNote:'El chat anónimo no se guarda — ni diario, ni ayuda guardada. Crea una cuenta para guardarlos.',smsTermsTitle:'Mensajes de texto — los términos',smsTermsIntro:'Antes de chatear, estos son los Términos y Política de Privacidad de SMS. Solo los ves una vez para esta cuenta.',smsTermsLater:'Ahora no',smsTermsGo:'Entendido — continuar',anonGreeting:'Estás chateando de forma anónima — nada se guarda. Pregúntame sobre refugio, comida, transporte, beneficios, mascotas o cómo presentar una queja. Crea una cuenta cuando quieras para guardar tu ayuda y tu diario.',loginToUse:'Inicia sesión para usar esta función.'}
         };
         var GREETING={en:"Hey — I'm StreetChat. Ask me about shelter, food, rides, benefits, pets, or how to file a complaint. Straight answers, no judgment. Tap Menu for phone numbers, your starred resources, journal, goals, contacts and calendar.",es:"Hola — soy StreetChat. Pregúntame sobre refugio, comida, transporte, beneficios, mascotas o cómo presentar una queja. Respuestas directas, sin juicios. Toca Menú para los números de teléfono, tus recursos guardados, diario, metas, contactos y calendario."};
         // First-time rundown — Rose's exact wording (2026-11-28). Shown
@@ -1283,7 +1283,7 @@
         var NAV_T={en:{chat:'Ask StreetChat',starred:'Starred',studio:'Studio',journal:'Journal',documents:'Important Documents',goals:'Goals',contacts:'Address Book',calendar:'Calendar',peer:'Peer advice'},es:{chat:'Pregunta a StreetChat',starred:'Guardados',studio:'Estudio',journal:'Diario',documents:'Documentos Importantes',goals:'Metas',contacts:'Libreta de Direcciones',calendar:'Calendario',peer:'Consejos de pares'}};
         var HEAD_T={'#view-starred .view-head h2':['★ Starred Resources','★ Recursos Guardados'],'#view-studio .view-head h2':['Creative Studio','Estudio Creativo'],'#view-journal .view-head h2':['Journal','Diario'],'#view-documents .view-head h2':['Important Documents','Documentos Importantes'],'#view-goals .view-head h2':['Goals & Progress','Metas y Progreso'],'#view-contacts .view-head h2':['Address Book','Libreta de Direcciones'],'#view-calendar .view-head h2':['Calendar','Calendario'],'#view-profile .view-head h2':['Profile','Perfil']};
         /* ===== Speech =====
-           The gentle voices (Voice 1 / Voice 2) are the server's HeyGen
+           The gentle voices (Male / Female) are the server's HeyGen
            Voice Turbo voices — they are NOT built into any phone. The
            Listen buttons therefore ask the live server for real audio
            first (POST /api/tts, same session cookie as chat) and play
@@ -1394,8 +1394,8 @@
 
         /* ===== Voice — just a microphone and a voice =====
            No panel: the mic button in the chat box IS the talk button
-           (tap to start listening, tap again to stop), and the Voice 1 /
-           Voice 2 picker lives in the menu. What is said goes through
+           (tap to start listening, tap again to stop), and the Male /
+           Female picker lives in Profile. What is said goes through
            the browser's speech recognition; the reply is read back out
            loud in the picked voice. */
         var micBtn=document.getElementById('micBtn'), voiceStatus=document.getElementById('voiceStatus');

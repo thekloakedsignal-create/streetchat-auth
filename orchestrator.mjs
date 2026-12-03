@@ -75,7 +75,7 @@ Read the person's message and the recent conversation, then decide:
 2. search_query (string or null): if needs_search is true, write in plain words exactly what the embedding model should pull. Not the whole message — the thing to look up. Example: "free Narcan in Orange County" or "pet-friendly shelter Anaheim". When the person's profile gives a fact that narrows the search — their city, their age, a pet — put it in the query: a free-meal question from someone in Anaheim is "free meals Anaheim", not "free meals Orange County". Null when needs_search is false.
 3. needs_web (true/false): true only when the database is probably not enough — the answer may have changed, or it is about something new, hours, or a live listing. False otherwise.
 4. web_query (string or null): if needs_web is true, the web search query in plain words. Null otherwise.
-5. memory (string or null): one short plain sentence worth remembering about this person, or one generally true thing learned. Null when nothing is worth remembering. Never invent anything they did not say. Never include a phone number, address, or full name in a general memory. Remember any fact they state that would change which resource fits them — work it out from what they said, not from a fixed list: where they are, what they can or cannot use, what is true about their situation.
+5. memory (string or null): one short plain sentence about this person that stays true — a fact for their profile, like veteran, disability, housing status, or a barrier. Only when they stated it and it would change which resource fits them. Never a fact about tonight, where they are right now, or what happened in this conversation. Never invent anything they did not say. Null when nothing like that was stated.
 6. tab (string or null): one of contacts, calendar, goals, documents, journal, starred, studio — or null. Set it only when something in this message clearly belongs in that tab. A phone number or address the person shares about their own people or places (their caseworker, clinic, friend, home) belongs in contacts (Address Book) — set tab to contacts and tab_text to the name, number, or address in plain words. A phone number or address they are asking for does not belong anywhere — leave tab null.
 7. tab_text (string or null): if tab is set, the short thing to save or ask about, in plain words. Example: "Maria, caseworker, 714-555-0100". Null otherwise.
 8. save_contact (object or null): only when the person explicitly asked to save a contact, or said yes to saving one. { name, phone, role, notes } — phone may be null.
@@ -89,9 +89,10 @@ Read the person's message and the recent conversation, then decide:
 16. questions (array of strings or null): if needs_info is true, the questions in plain words — only the missing ones that matter for THIS resource. Work out from the request itself what would change which resource fits them: where they are, whether the resource has to fit a particular person or situation, or whether something rules some options out. Ask only for facts that would actually change the answer, and only facts that are missing. Never ask for a fact already known. Null when needs_info is false.
 17. inform (string or null): a short instruction for the model about something the person must be told, in plain words — what they must be told, not the words to say it in. Only when a rule says the person must be informed of something specific. Two rules. First: when the person needs immediate shelter in Anaheim or Santa Ana, the model must be told to tell the person they must contact City Net to get into emergency shelter — City Net is the only way in, 100% definite, no self-referral, no walk-in. Anaheim City Net (714) 820-9090, Santa Ana City Net (714) 242-3706. Write the instruction with the number for their city. The Illumination Foundation shelter is only for people who are local; if the person is not local, the other option is the Yale Navigation Center, depending on availability, also through City Net. Second: whenever the person asks for something concrete in the real world — a thing, a place, a service, or help getting something done — the model must be told to give the address, phone, and hours from the retrieved documents directly, and never to tell the person to call 211 to find it out — the app looks it up, that is the app's job. When both rules apply, include both instructions in inform. Third: when the person's question depends on today's date — the season, an appointment, something happening today or tomorrow, hours, or a date — include today's date in inform, telling the model to use it when answering, so the model answers with the right date. The model does not need the date on any other turn. Null otherwise.
 18. app_menu (string or null): one of chat, threads, starred, studio, journal, documents, goals, contacts, calendar, peer — or null. Set it only when the person is asking about the app itself: where to do or find something in the app, or asking for help with something the app does. The menu, as the person sees it: Ask StreetChat, Threads, Starred (saved resources), Studio — the Creative Studio, where they make images, songs and videos; Journal; Important Documents; Goals; Address Book; Calendar; Peer advice. Null otherwise — never set it for a resource question or plain chat.
+19. learning (string or null): one generally true thing learned — about a service, a process, a pattern — with no personal data in it: no names, no phone numbers, no addresses, no case details. Null when nothing was learned.
 
 Output ONLY a JSON object with exactly these keys, nothing else:
-{"needs_search": true, "search_query": "...", "needs_web": false, "web_query": null, "memory": null, "tab": null, "tab_text": null, "save_contact": null, "save_appointment": null, "save_goal": null, "save_goal_steps": null, "creative_type": null, "creative_prompt": null, "suggest_plan": false, "needs_info": false, "questions": null, "inform": null, "app_menu": null}`;
+{"needs_search": true, "search_query": "...", "needs_web": false, "web_query": null, "memory": null, "learning": null, "tab": null, "tab_text": null, "save_contact": null, "save_appointment": null, "save_goal": null, "save_goal_steps": null, "creative_type": null, "creative_prompt": null, "suggest_plan": false, "needs_info": false, "questions": null, "inform": null, "app_menu": null}`;
 
 const EMPTY_DECISION = {
   needs_search: false,
@@ -99,6 +100,7 @@ const EMPTY_DECISION = {
   needs_web: false,
   web_query: null,
   memory: null,
+  learning: null,
   tab: null,
   tab_text: null,
   save_contact: null,
@@ -157,6 +159,7 @@ export function parseOrchestratorJson(text, message) {
     needs_web: asBool(parsed.needs_web, false),
     web_query: asText(parsed.web_query),
     memory: asText(parsed.memory),
+    learning: asText(parsed.learning),
     tab: asText(parsed.tab),
     tab_text: asText(parsed.tab_text),
     save_contact: asObject(parsed.save_contact),
@@ -178,9 +181,13 @@ export function parseOrchestratorJson(text, message) {
  * journal notes. Journal notes are for conversation and relational
  * maintenance — they feed the main model's prompt. The search query is
  * a different function: it is written from the prompt and the profile.
- * Returns plain fact strings ("lives in Anaheim", "age 44"). A lookup
- * failure, or no signed-in user, means no known facts — never a failed
- * turn, and never journal notes as a substitute.
+ * The profile is one thing: the user-facing fields (name, city, age,
+ * pets) plus server-side facts the decider adds when it learns something
+ * enduring about the person (veteran, disability, housing status, a
+ * barrier), kept in the users.profile_facts list. Returns plain fact
+ * strings ("lives in Anaheim", "age 44"). A lookup failure, or no
+ * signed-in user, means no known facts — never a failed turn, and
+ * never journal notes as a substitute.
  */
 export async function getProfileFacts({ userId = null, env = null } = {}) {
   if (!userId) return [];
@@ -188,7 +195,7 @@ export async function getProfileFacts({ userId = null, env = null } = {}) {
     const e = { ...loadEnv(), ...(env ?? {}) };
     if (!e.DATABASE_URL) return [];
     const sql = neon(e.DATABASE_URL);
-    const rows = await sql`SELECT display_name, nickname, age, pets, city FROM users WHERE id = ${userId}`;
+    const rows = await sql`SELECT display_name, nickname, age, pets, city, profile_facts FROM users WHERE id = ${userId}`;
     const p = rows[0];
     if (!p) return [];
     const facts = [];
@@ -197,6 +204,9 @@ export async function getProfileFacts({ userId = null, env = null } = {}) {
     if (p.city) facts.push(`lives in ${p.city}`);
     if (p.age !== null && p.age !== undefined) facts.push(`age ${p.age}`);
     if (p.pets) facts.push(`pets: ${p.pets}`);
+    if (Array.isArray(p.profile_facts)) {
+      for (const f of p.profile_facts) if (typeof f === 'string' && f.trim()) facts.push(f.trim());
+    }
     return facts;
   } catch (err) {
     console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'profile_facts_failed', error: String(err?.message ?? err).slice(0, 200) }));
@@ -222,7 +232,7 @@ export async function decide({ message, history = [], facts = [], env = null, mo
   const known = (Array.isArray(facts) ? facts : [])
     .map((f) => String(f?.entryText ?? f?.text ?? f ?? '').trim())
     .filter(Boolean)
-    .slice(0, 5);
+    .slice(0, 10);
   const knownBlock = known.length
     ? `What we already know about this person from their profile (do not ask for these again):\n${known.map((k) => `- ${k}`).join('\n')}\n\n`
     : '';
@@ -255,19 +265,36 @@ export async function decide({ message, history = [], facts = [], env = null, mo
 export async function runSaves({ sql, userId = null, decision, env = null } = {}) {
   const saved = [];
   if (!decision || !sql) return { saved };
-  // Memory: personal journal when there is a person, general only when
-  // it is clearly general and clean. Anonymous chat saves nothing.
+  // Memory: an enduring fact about the person goes on their PROFILE
+  // (server side — the decider reads it back next turn). A generally
+  // true thing learned goes to the general journal. The journal is for
+  // conversation, continuity, and memory — never for decider facts.
+  // Anonymous chat has no profile, so a person-fact is dropped; a
+  // general learning still saves.
   if (decision.memory) {
     try {
       if (userId) {
-        await writeJournalEntry({ userId, entryText: decision.memory, entryType: 'session', env });
-        saved.push('memory');
-      } else if (!containsPersonalData(decision.memory)) {
-        await writeJournalEntry({ userId: null, entryText: decision.memory, entryType: 'learning', env });
-        saved.push('memory');
+        const fact = String(decision.memory).trim();
+        if (fact) {
+          const rows = await sql`SELECT profile_facts FROM users WHERE id = ${userId}`;
+          const cur = Array.isArray(rows[0]?.profile_facts) ? rows[0].profile_facts : [];
+          const seen = new Set(cur.map((f) => String(f).trim().toLowerCase()));
+          if (!seen.has(fact.toLowerCase()) && cur.length < 20) {
+            await sql`UPDATE users SET profile_facts = array_append(profile_facts, ${fact}) WHERE id = ${userId}`;
+            saved.push('memory');
+          }
+        }
       }
     } catch (e) {
       console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_memory_failed', error: String(e?.message ?? e).slice(0, 200) }));
+    }
+  }
+  if (decision.learning && !containsPersonalData(decision.learning)) {
+    try {
+      await writeJournalEntry({ userId: null, entryText: decision.learning, entryType: 'learning', env });
+      saved.push('learning');
+    } catch (e) {
+      console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_learning_failed', error: String(e?.message ?? e).slice(0, 200) }));
     }
   }
   if (!userId) return { saved };

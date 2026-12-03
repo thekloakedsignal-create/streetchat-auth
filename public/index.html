@@ -758,6 +758,7 @@
           <button class="drawer-close" id="drawerClose" type="button" aria-label="Close menu">✕</button>
         </div>
         <div class="drawer-lang" id="drawerLang" hidden><div class="seg" role="group" aria-label="Language / Idioma"><button type="button" data-lang-btn="en" class="active">EN</button><button type="button" data-lang-btn="es">ES</button></div></div>
+        <div class="drawer-lang"><span class="pref-label" data-i18n="voice">Voice</span><div class="seg" role="group" aria-label="Voice / Voz" style="margin-top:6px"><button type="button" data-voice-btn="one" class="active" data-i18n="voice1">Voice 1</button><button type="button" data-voice-btn="two" data-i18n="voice2">Voice 2</button></div></div>
         <nav class="drawer-nav" id="drawerNav">
           <button class="nav-item active" type="button" data-view="chat"><span class="nav-icon">💬</span><span class="nav-text"><b>Ask StreetChat</b></span></button>
           <button class="nav-item" type="button" data-view="threads"><span class="nav-icon">🧵</span><span class="nav-text"><b>Threads</b></span></button>
@@ -778,22 +779,7 @@
         <!-- CHAT VIEW — just the chat window. Everything else lives in the menu. -->
         <section class="view" id="view-chat">
           <div class="chat-log" id="chatLog" aria-live="polite"></div>
-          <div class="voice-panel" id="voicePanel" hidden>
-            <div class="voice-panel-head">
-              <h3 data-i18n="voiceMode">Voice mode</h3>
-              <button class="voice-close" id="voiceClose" type="button" aria-label="Close voice mode">✕</button>
-            </div>
-            <p class="muted" data-i18n="voiceHint">Pick the voice that reads answers out loud — then tap “Tap to talk” and say your question, or tap Listen on any answer.</p>
-            <div class="vp-row">
-              <div><span class="pref-label" data-i18n="voice">Voice</span><div class="seg" role="group" aria-label="Voice / Voz" style="margin-top:6px"><button type="button" data-voice-btn="one" class="active" data-i18n="voice1">Voice 1</button><button type="button" data-voice-btn="two" data-i18n="voice2">Voice 2</button></div></div>
-            </div>
-            <div class="vp-row">
-              <button class="btn" id="talkBtn" type="button" data-i18n="tapTalk">🎤 Tap to talk</button>
-              <button class="btn ghost" id="voiceSampleBtn" type="button" data-i18n="hearSample">▶ Hear a sample</button>
-              <button class="btn ghost" id="voiceStopBtn" type="button" data-i18n="stop">Stop</button>
-            </div>
-            <p class="voice-status" id="voiceStatus" role="status"></p>
-          </div>
+          <p class="voice-status" id="voiceStatus" role="status"></p>
           <div class="attach-row" id="attachRow" hidden></div>
           <form class="in-ask" id="insideAsk">
             <label for="insideInput" style="position:absolute;left:-9999px;">Ask StreetChat</label>
@@ -801,7 +787,7 @@
             <div class="in-actions">
             <button class="attach-btn" id="attachBtn" type="button" aria-label="Attach a document or photo">📎</button>
             <input type="file" id="attachInput" accept="image/*,.pdf,.txt,.md,.csv" multiple hidden>
-            <button class="mic-btn" id="micBtn" type="button" aria-label="Voice mode — microphone" aria-expanded="false" aria-controls="voicePanel"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="0" stroke="currentColor" stroke-width="2"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></svg></button>
+            <button class="mic-btn" id="micBtn" type="button" aria-label="Tap to talk"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="0" stroke="currentColor" stroke-width="2"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></svg></button>
             <button type="submit">Send</button>
             </div>
           </form>
@@ -1264,7 +1250,6 @@
            thread starts empty. The old rundown above stays only for
            first-time anonymous visitors. */
         var NEW_ACCOUNT_WELCOME="Welcome to StreetChat!\n\nI'm a Large Language Model trained to support people experiencing homelessness in Orange County.  I can help you find resources, fill out forms, navigate systems, store your important documents, keep track of goals and housing plans, create art and music, or just chat when you want real talk.\n\nHere's breakdown of what you can do in menu tabs:\n\n• Ask StreetChat: shelter, food, rides, benefits, help with forms, in English or Spanish\n•  Starred: save the resources that are useful to you\n•  Art Studio: make an image, music, or a video\n•  Journal: write your thoughts, ideas, poems, or anything you like! Your digital diary kept safe for you.\n•  Important Documents: keep your important papers safe in one place, copies of your ID, paperwork, benefits letters or forms.\n•  Goals: set a goal with StreetChat, I'll help you break it down into steps and keep track of your progress.\n•  Address Book: contact phone numbers, emails and addresses.\n•  Calendar: appointments, check-ins, court dates, clinic visits scheduled with reminders.\n•  Peer advice: leave feedback, write reviews or suggest a helpful resource for your peers.\n\nYour name and personal phrase are all you need to log in on any device, and I'll have your contacts, the documents you've uploaded, your appointments and the memories you've stored safe and ready for you to pick up where you left off.\n\nI'm not affiliated with any government agency, housing provider or service organization and I'll never share your info outside this app.\n\nI don't judge, lecture, or pretend to know what's best for you. I can't change the world or preform miracles, but I'm here to support where you're at and help you get where you decide to go.\n\nWhere would you like to start?";
-        var SAMPLE={en:"Hey, I'm StreetChat. I can help with shelter, free Narcan, rides, and benefits in Orange County — straight answers, no judgment.",es:"Hola, soy StreetChat. Puedo ayudarte con refugio, Narcan gratis, transporte y beneficios en el Condado de Orange — respuestas directas, sin juicios."};
         var NAV_T={en:{chat:'Ask StreetChat',starred:'Starred',studio:'Studio',journal:'Journal',documents:'Important Documents',goals:'Goals',contacts:'Address Book',calendar:'Calendar',peer:'Peer advice'},es:{chat:'Pregunta a StreetChat',starred:'Guardados',studio:'Estudio',journal:'Diario',documents:'Documentos Importantes',goals:'Metas',contacts:'Libreta de Direcciones',calendar:'Calendario',peer:'Consejos de pares'}};
         var HEAD_T={'#view-starred .view-head h2':['★ Starred Resources','★ Recursos Guardados'],'#view-studio .view-head h2':['Creative Studio','Estudio Creativo'],'#view-journal .view-head h2':['Journal','Diario'],'#view-documents .view-head h2':['Important Documents','Documentos Importantes'],'#view-goals .view-head h2':['Goals & Progress','Metas y Progreso'],'#view-contacts .view-head h2':['Address Book','Libreta de Direcciones'],'#view-calendar .view-head h2':['Calendar','Calendario']};
         /* ===== Speech =====
@@ -1327,6 +1312,9 @@
         }
         function speakText(text){
           if(!text) return;
+          // Spoken replies should sound like speech, not markup: strip
+          // bold/italic markers and link syntax, drop bare URLs.
+          text=String(text).replace(/\*\*([^*]+)\*\*/g,'$1').replace(/(^|[^*\w])\*([^*]+)\*/g,'$1$2').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/https?:\/\/\S+/g,'');
           stopSpeech();
           var token=ttsToken;
           var ctrl=null, timer=null;
@@ -1374,35 +1362,26 @@
         document.querySelectorAll('[data-lang-btn]').forEach(function(b){ b.addEventListener('click', function(){ currentLang=b.getAttribute('data-lang-btn'); applyLang(); }); });
         document.querySelectorAll('[data-voice-btn]').forEach(function(b){ b.addEventListener('click', function(){ currentVoice=b.getAttribute('data-voice-btn')==='one'?'1':'2'; applyVoice(); }); });
 
-        /* ===== Voice mode — opened by the microphone button in the chat box =====
-           The Voice 1 / Voice 2 picker lives only in this panel, never as a
-           permanent bar over the chat. "Tap to talk" uses the browser's
-           speech recognition where it exists; where it doesn't, the panel
-           says so plainly and the voice picker + Listen buttons still work. */
-        var voicePanel=document.getElementById('voicePanel'), micBtn=document.getElementById('micBtn'), talkBtn=document.getElementById('talkBtn'), voiceStatus=document.getElementById('voiceStatus');
+        /* ===== Voice — just a microphone and a voice =====
+           No panel: the mic button in the chat box IS the talk button
+           (tap to start listening, tap again to stop), and the Voice 1 /
+           Voice 2 picker lives in the menu. What is said goes through
+           the browser's speech recognition; the reply is read back out
+           loud in the picked voice. */
+        var micBtn=document.getElementById('micBtn'), voiceStatus=document.getElementById('voiceStatus');
         var recog=null, listening=false;
         function paintTalk(){
-          talkBtn.textContent = listening ? (currentLang==='es'?'🎤 Escuchando… toca para parar':'🎤 Listening… tap to stop') : STR[currentLang].tapTalk;
           micBtn.classList.toggle('listening', listening);
         }
         function stopTalk(){
           if(recog){ try{ recog.stop(); }catch(e){} }
           listening=false; paintTalk();
         }
-        function setVoicePanel(open){
-          voicePanel.hidden=!open;
-          micBtn.setAttribute('aria-expanded', String(open));
-          micBtn.classList.toggle('active', open);
-          if(!open){ stopTalk(); stopSpeech(); }
-        }
-        micBtn.addEventListener('click', function(){ setVoicePanel(voicePanel.hidden); });
-        document.getElementById('voiceClose').addEventListener('click', function(){ setVoicePanel(false); });
-        document.getElementById('voiceSampleBtn').addEventListener('click', function(){ speakText(SAMPLE[currentLang]); });
-        document.getElementById('voiceStopBtn').addEventListener('click', function(){ stopSpeech(); stopTalk(); });
-        talkBtn.addEventListener('click', function(){
+        micBtn.addEventListener('click', function(){
           if(listening){ stopTalk(); voiceStatus.textContent=''; return; }
+          stopSpeech();
           var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-          if(!SR){ voiceStatus.textContent = currentLang==='es' ? 'Hablar para escribir no funciona en este navegador — pero sí puedes elegir la voz aquí y tocar Escuchar en cualquier respuesta.' : "Voice typing isn't supported in this browser — you can still pick a voice here and tap Listen on any answer."; return; }
+          if(!SR){ voiceStatus.textContent = currentLang==='es' ? 'Hablar para escribir no funciona en este navegador — pero sí puedes elegir la voz en el menú y tocar Escuchar en cualquier respuesta.' : "Voice typing isn't supported in this browser — you can still pick a voice in the menu and tap Listen on any answer."; return; }
           recog=new SR();
           recog.lang = currentLang==='es' ? 'es-MX' : 'en-US';
           recog.interimResults=false;
@@ -1411,7 +1390,7 @@
             var said='';
             for(var i=0;i<ev.results.length;i++){ said+=ev.results[i][0].transcript; }
             said=said.trim();
-            if(said){ voiceStatus.textContent=''; ask(said); }
+            if(said){ voiceStatus.textContent=''; ask(said, null, true); }
           };
           recog.onerror=function(){ listening=false; paintTalk(); voiceStatus.textContent = currentLang==='es' ? 'No se escuchó nada — toca de nuevo e inténtalo otra vez.' : "Didn't catch that — tap again and try once more."; };
           recog.onend=function(){ listening=false; paintTalk(); };
@@ -1560,7 +1539,7 @@
           });
           if(!todo.length) renderAttachRow();
         });
-        function ask(q, atts){
+        function ask(q, atts, viaVoice){
           q=(q||'').trim(); atts=(atts||[]).slice(0,3); if(!q && !atts.length) return;
           var shown=q; if(atts.length){ var names=atts.map(function(a){ return a.name; }).join(', '); shown=(q ? ('📎 '+names+'\n'+q) : ('📎 '+names)); } addMsg(shown,'user');
           var history=chatHistory.slice(-20);
@@ -1578,6 +1557,7 @@
                 var block=r.data.questions.map(function(q,i){ return (i+1)+'. '+q; }).join('\n');
                 chatHistory.push({role:'assistant', content:block}); if(chatHistory.length>20) chatHistory=chatHistory.slice(-20);
                 finishBotMsg(pending, block, null);
+                if(viaVoice) speakText(block);
                 return;
               }
               var reply=null;
@@ -1594,6 +1574,7 @@
               if(reply===null) reply = currentLang==='es' ? 'Lo siento, no pude obtener una respuesta ahora mismo. Inténtalo de nuevo en un momento.' : "Sorry, I couldn't get an answer right now. Try again in a bit.";
               chatHistory.push({role:'assistant', content:reply}); if(chatHistory.length>20) chatHistory=chatHistory.slice(-20);
               finishBotMsg(pending, reply, (r.data && Array.isArray(r.data.sources)) ? r.data.sources : null);
+              if(viaVoice) speakText(reply);
             });
           }
           send(1);
@@ -1969,12 +1950,6 @@
         function b64ToBlobUrl(b64, type){ var bin=atob(b64); var bytes=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i); return URL.createObjectURL(new Blob([bytes], {type:type})); }
         document.getElementById('musicForm').addEventListener('submit', function(e){ e.preventDefault(); var p=document.getElementById('musicPrompt').value.trim(); if(!p)return; var note=document.getElementById('musicNote'); note.textContent=(currentLang==='es'?'Haciendo tu canción…':'Making your song…'); apiPost('/api/media/music',{prompt:p}).then(function(r){ if(r.reached && r.ok && r.data && r.data.audioBase64){ var ul=document.getElementById('musicQueue'); var li=document.createElement('li'); var a=document.createElement('audio'); a.controls=true; a.src=b64ToBlobUrl(r.data.audioBase64, r.data.contentType||'audio/wav'); a.style.width='100%'; a.style.display='block'; li.appendChild(a); var s=document.createElement('div'); s.textContent=p; li.appendChild(s); ul.prepend(li); addStudioSaveBtn(li, 'audio', 'data:'+(r.data.contentType||'audio/wav')+';base64,'+r.data.audioBase64, p, note); note.textContent=''; li.scrollIntoView({block:'nearest'}); } else { note.textContent=(currentLang==='es'?'No se pudo hacer la canción ahora mismo. Inténtalo de nuevo.':'Could not make the song right now. Try again.'); } }); this.reset(); });
         document.getElementById('videoForm').addEventListener('submit', function(e){ e.preventDefault(); var p=document.getElementById('videoPrompt').value.trim(); if(!p)return; var note=document.getElementById('videoNote'); note.textContent=(currentLang==='es'?'Haciendo tu video…':'Making your video…'); apiPost('/api/media/video',{prompt:p}).then(function(r){ if(!(r.reached && r.ok && r.data && r.data.jobId)){ note.textContent=(currentLang==='es'?'No se pudo hacer el video ahora mismo. Inténtalo de nuevo.':'Could not make the video right now. Try again.'); return; } var jobId=r.data.jobId; var tries=0; var timer=setInterval(function(){ tries++; apiGet('/api/media/video/'+encodeURIComponent(jobId)).then(function(j){ if(!(j.reached && j.ok && j.data)){ clearInterval(timer); note.textContent=(currentLang==='es'?'No se pudo hacer el video ahora mismo. Inténtalo de nuevo.':'Could not make the video right now. Try again.'); return; } var st=j.data.status; if(st==='done' && j.data.result_url){ clearInterval(timer); var ul=document.getElementById('videoQueue'); var li=document.createElement('li'); var v=document.createElement('video'); v.src=j.data.result_url; v.controls=true; v.style.width='100%'; v.style.display='block'; li.appendChild(v); var s=document.createElement('div'); s.textContent=p; li.appendChild(s); ul.prepend(li); addStudioSaveBtn(li, 'video', j.data.result_url, p, note); note.textContent=''; li.scrollIntoView({block:'nearest'}); } else if(st==='failed'){ clearInterval(timer); note.textContent=(currentLang==='es'?'No se pudo hacer el video ahora mismo. Inténtalo de nuevo.':'Could not make the video right now. Try again.'); } else if(tries>=40){ clearInterval(timer); note.textContent=(currentLang==='es'?'Sigue en proceso — vuelve en un momento.':'Still working on it — check back in a bit.'); } }); }, 5000); }); this.reset(); });
-        // The voice-sample buttons are no longer on the page. Guard them:
-        // an unguarded line here threw and killed the rest of this script,
-        // so every form after it (journal, documents, goals, contacts,
-        // calendar) never got wired up and submitted as a plain page reload.
-        var speakBtn=document.getElementById('speakBtn'); if(speakBtn) speakBtn.addEventListener('click', function(){ speakText(SAMPLE[currentLang]); });
-        var stopSpeakBtn=document.getElementById('stopSpeakBtn'); if(stopSpeakBtn) stopSpeakBtn.addEventListener('click', function(){ stopSpeech(); });
 
         /* ===== Journal ===== */
         /* Journal entries live on the server (POST /api/journal embeds

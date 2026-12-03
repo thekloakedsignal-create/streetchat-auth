@@ -207,10 +207,55 @@ export async function transcribeAudio({ sql, userId, audioBuffer, mimeType, file
 }
 
 // ---------------------------------------------------------------------------
+// STT — OpenRouter Whisper (same key as TTS, already on Render; no new
+// key to set up). The mic records audio in the page and the server
+// transcribes it here: the phone's built-in speech recognition aborts
+// immediately in some browsers, so the app no longer uses it. POST
+// https://openrouter.ai/api/v1/audio/transcriptions (multipart file +
+// model + language), model openai/whisper-large-v3. Audio arrives as a
+// Buffer (decoded from the page's base64 data URL by the caller).
+// userId may be null for anonymous users — then no usage row is written.
+// ---------------------------------------------------------------------------
+
+export const STT_MODEL = 'openai/whisper-large-v3';
+
+export async function transcribeAudioOpenRouter({ sql, userId, audioBuffer, mimeType, language = 'en', env, fetchFn }) {
+  const e = env ?? loadEnv();
+  const key = requireKey(e, 'OPENROUTER_API_KEY', 'OpenRouter transcription (key at openrouter.ai)');
+  if (!audioBuffer || !Buffer.isBuffer(audioBuffer)) {
+    throw new Error('audioBuffer (a Buffer) is required.');
+  }
+  const fetchImpl = fetchFn ?? globalThis.fetch;
+  const mt = String(mimeType || '');
+  const ext = mt.includes('mp4') ? 'mp4' : mt.includes('wav') ? 'wav' : mt.includes('ogg') ? 'ogg' : 'webm';
+  const form = new FormData();
+  form.append('model', STT_MODEL);
+  form.append('file', new Blob([audioBuffer], { type: mimeType || 'audio/webm' }), 'audio.' + ext);
+  if (language) form.append('language', language);
+  const res = await fetchImpl('https://openrouter.ai/api/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}` },
+    body: form,
+  });
+  if (!res.ok) {
+    const body = await readErrorText(res);
+    throw new Error(`OpenRouter transcription failed (HTTP ${res.status}): ${body.slice(0, 300)}`);
+  }
+  const data = await res.json();
+  if (typeof data.text !== 'string') {
+    throw new Error('OpenRouter transcription returned no text.');
+  }
+  if (userId) await recordUsage(sql, { userId, kind: 'stt' });
+  return { text: data.text };
+}
+
+// ---------------------------------------------------------------------------
 // TTS — OpenRouter. Primary: HeyGen Voice Turbo (free); paid HeyGen on
 // model-unavailable/rate-limit; fallback: Fish Audio S2.1 Pro Free.
 // HeyGen outputs 44.1 kHz mono PCM only (no mp3, no speed control).
-// The browser Web Speech API stays the client-side $0 path (no server code).
+// Listening is the server's job too: the mic records audio in the page
+// and /api/stt transcribes it with OpenRouter Whisper — the phone's
+// built-in speech recognition is not used anywhere in the app.
 // ---------------------------------------------------------------------------
 
 async function attemptTts(fetchImpl, key, { model, input, voice, language, responseFormat }) {

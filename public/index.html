@@ -1412,66 +1412,84 @@
         document.querySelectorAll('[data-lang-btn]').forEach(function(b){ b.addEventListener('click', function(){ currentLang=b.getAttribute('data-lang-btn'); applyLang(); saveProfilePref({language:currentLang}); }); });
         document.querySelectorAll('[data-voice-btn]').forEach(function(b){ b.addEventListener('click', function(){ currentVoice=b.getAttribute('data-voice-btn')==='one'?'1':'2'; applyVoice(); saveProfilePref({voice:currentVoice}); }); });
 
-        /* ===== Voice — just a microphone and a voice =====
-           No panel: the mic button in the chat box IS the talk button
-           (tap to start listening, tap again to stop), and the Male /
-           Female picker lives in Profile. What is said goes through
-           the browser's speech recognition; the reply is read back out
-           loud in the picked voice. */
+        /* ===== Voice — the mic records, the server transcribes =====
+           The phone's built-in speech recognition is not used: it
+           aborts immediately in some browsers, so the mic failed
+           there no matter what the page did. Tap the mic to record,
+           tap again to stop; the recording goes to /api/stt, which
+           transcribes it with OpenRouter Whisper, and the text is
+           asked exactly like a typed question, with a spoken reply.
+           No error text on the interface, ever — a failure is logged
+           to the console and the mic simply resets so it can be
+           tapped again. */
         var micBtn=document.getElementById('micBtn'), voiceStatus=document.getElementById('voiceStatus');
-        var recog=null, listening=false, starting=false, startWatchdog=null;
+        var mediaRecorder=null, micStream=null, audioChunks=[], listening=false, recordTimer=null;
         function paintTalk(){
           micBtn.classList.toggle('listening', listening);
         }
-        function clearStartWatchdog(){ if(startWatchdog){ clearTimeout(startWatchdog); startWatchdog=null; } }
-        function stopTalk(){
-          if(recog){ try{ recog.stop(); }catch(e){} }
-          listening=false; starting=false; clearStartWatchdog(); paintTalk();
+        function releaseMic(){
+          if(micStream){ micStream.getTracks().forEach(function(t){ try{ t.stop(); }catch(e){} }); micStream=null; }
+        }
+        function resetMic(){
+          listening=false; paintTalk();
+          if(recordTimer){ clearTimeout(recordTimer); recordTimer=null; }
+        }
+        function sendRecording(){
+          var mimeType=(mediaRecorder && mediaRecorder.mimeType) || 'audio/webm';
+          var blob=new Blob(audioChunks, { type: mimeType });
+          audioChunks=[];
+          mediaRecorder=null;
+          releaseMic();
+          if(!blob.size){ voiceStatus.textContent=''; return; }
+          voiceStatus.textContent = currentLang==='es' ? 'Entendido…' : 'Got it…';
+          var reader=new FileReader();
+          reader.onload=function(){
+            apiPost('/api/stt', { audio: reader.result, language: currentLang }).then(function(r){
+              voiceStatus.textContent='';
+              if(r.reached && r.ok && r.data && typeof r.data.text==='string' && r.data.text.trim()){
+                ask(r.data.text.trim(), null, true);
+              } else {
+                try{ console.error('StreetChat mic: transcription failed', r.status); }catch(e){}
+              }
+            });
+          };
+          reader.onerror=function(){ voiceStatus.textContent=''; try{ console.error('StreetChat mic: could not read recording'); }catch(e){} };
+          reader.readAsDataURL(blob);
         }
         micBtn.addEventListener('click', function(){
-          if(listening){ stopTalk(); voiceStatus.textContent=''; return; }
-          if(starting){ return; }
-          /* Stop a reply being read out — but do NOT cancel the phone's
-             built-in speech system here. That is what broke the mic:
-             the voice fix added stopSpeech() to this tap, and cancelling
-             speech synthesis right before listening makes the
-             microphone error at once on iPhone. Only the server audio
-             is stopped. If the built-in voice is itself speaking (the
-             fallback, only when the server voice failed), it is
-             cancelled and listening starts a beat later so the speech
-             engine can settle. */
+          if(listening){
+            /* Tap again to stop: the recorder's onstop sends it. */
+            resetMic();
+            try{ if(mediaRecorder && mediaRecorder.state!=='inactive') mediaRecorder.stop(); }catch(e){ sendRecording(); }
+            return;
+          }
+          if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder){
+            try{ console.warn('StreetChat mic: recording is not supported in this browser'); }catch(e){}
+            return;
+          }
           stopSpokenAudio();
-          var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-          /* No error text on the interface, ever — a failure is logged
-             to the console and the mic simply resets so it can be
-             tapped again. */
-          if(!SR){ try{ console.warn('StreetChat voice: speech recognition not supported in this browser'); }catch(e){} return; }
-          var synthSpeaking=false;
-          try{ synthSpeaking=('speechSynthesis' in window) && window.speechSynthesis.speaking; }catch(e){}
-          if(synthSpeaking){ try{ window.speechSynthesis.cancel(); }catch(e){} }
-          var r;
-          try{ r=new SR(); }catch(e){ try{ console.error('StreetChat voice: could not start recognition', e); }catch(err){} return; }
-          recog=r;
-          recog.lang = currentLang==='es' ? 'es-MX' : 'en-US';
-          recog.interimResults=false;
-          starting=true;
           voiceStatus.textContent = currentLang==='es' ? 'Empezando el micrófono…' : 'Starting the microphone…';
-          /* If listening never starts and no error fires either, the
-             mic is stuck — reset quietly after 4 seconds and log it,
-             so the button works again on the next tap. */
-          clearStartWatchdog();
-          startWatchdog=setTimeout(function(){ if(starting){ starting=false; try{ recog.stop(); }catch(e){} voiceStatus.textContent=''; try{ console.warn('StreetChat voice: recognition never started'); }catch(err){} } }, 4000);
-          recog.onstart=function(){ starting=false; clearStartWatchdog(); listening=true; paintTalk(); voiceStatus.textContent = currentLang==='es' ? 'Escuchando… di tu pregunta.' : 'Listening… say your question.'; };
-          recog.onresult=function(ev){
-            var said='';
-            for(var i=0;i<ev.results.length;i++){ said+=ev.results[i][0].transcript; }
-            said=said.trim();
-            if(said){ voiceStatus.textContent=''; ask(said, null, true); }
-          };
-          recog.onerror=function(ev){ starting=false; clearStartWatchdog(); listening=false; paintTalk(); voiceStatus.textContent=''; try{ console.error('StreetChat voice recognition error:', ev && ev.error); }catch(e){} };
-          recog.onend=function(){ starting=false; clearStartWatchdog(); listening=false; paintTalk(); };
-          function doStart(){ try{ recog.start(); }catch(e){ starting=false; clearStartWatchdog(); voiceStatus.textContent=''; try{ console.error('StreetChat voice: could not start recognition', e); }catch(err){} } }
-          if(synthSpeaking){ setTimeout(doStart, 500); } else { doStart(); }
+          navigator.mediaDevices.getUserMedia({ audio:true }).then(function(stream){
+            micStream=stream;
+            var mimeType='';
+            try{
+              if(MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) mimeType='audio/webm;codecs=opus';
+              else if(MediaRecorder.isTypeSupported('audio/webm')) mimeType='audio/webm';
+              else if(MediaRecorder.isTypeSupported('audio/mp4')) mimeType='audio/mp4';
+            }catch(e){}
+            audioChunks=[];
+            try{ mediaRecorder=new MediaRecorder(stream, mimeType?{mimeType:mimeType}:undefined); }
+            catch(e){ releaseMic(); voiceStatus.textContent=''; try{ console.error('StreetChat mic: could not start recording', e); }catch(err){} return; }
+            mediaRecorder.ondataavailable=function(ev){ if(ev.data && ev.data.size) audioChunks.push(ev.data); };
+            mediaRecorder.onstop=function(){ sendRecording(); };
+            try{ mediaRecorder.start(); }catch(e){ releaseMic(); voiceStatus.textContent=''; try{ console.error('StreetChat mic: could not start recording', e); }catch(err){} return; }
+            listening=true; paintTalk();
+            voiceStatus.textContent = currentLang==='es' ? 'Escuchando… di tu pregunta.' : 'Listening… say your question.';
+            /* A question is seconds long; stop at 60 so the clip stays
+               inside the transcription service's time limit. */
+            if(recordTimer) clearTimeout(recordTimer);
+            recordTimer=setTimeout(function(){ if(listening){ resetMic(); try{ if(mediaRecorder && mediaRecorder.state!=='inactive') mediaRecorder.stop(); }catch(e){} } }, 60000);
+          }).catch(function(e){ voiceStatus.textContent=''; try{ console.error('StreetChat mic: cannot access microphone', e); }catch(err){} });
         });
 
         /* ===== Chat answers (unchanged knowledge) ===== */

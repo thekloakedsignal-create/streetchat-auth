@@ -24,7 +24,7 @@ import { createThread, getThread, getThreads, getThreadTurns, recordWebChatTurn 
 import { chat, normalizeAttachments } from './chat.mjs';
 import { submitPeerAdvice, listPendingPeerAdvice, reviewPeerAdvice } from './peer_advice.mjs';
 import { summarizeToJournal } from './journals.mjs';
-import { synthesizeSpeech, generateImage, generateSong, generateVideo, getVideoJob } from './media.mjs';
+import { synthesizeSpeech, transcribeAudioOpenRouter, generateImage, generateSong, generateVideo, getVideoJob } from './media.mjs';
 import { listUserFiles, getUserFileDb, deleteUserFileDb, putUserFileDb } from './storage.mjs';
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB; TextBee payloads are a few hundred bytes
@@ -242,7 +242,7 @@ function journalAfterChat({ userId, transcript, names, summarizeFn = summarizeTo
  *     `summarizeToJournal` from journals.mjs); injected so tests can stub
  *     the model call in the journaling hook.
  */
-export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summarizeFn = summarizeToJournal, speakFn = synthesizeSpeech, imageFn = generateImage, musicFn = generateSong, videoFn = generateVideo, videoJobFn = getVideoJob }) {
+export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summarizeFn = summarizeToJournal, speakFn = synthesizeSpeech, transcribeFn = transcribeAudioOpenRouter, imageFn = generateImage, musicFn = generateSong, videoFn = generateVideo, videoJobFn = getVideoJob }) {
   const server = http.createServer(async (req, res) => {
     try {
       // CORS: the landing page runs on a different origin than this API, so
@@ -744,6 +744,48 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
         }
         res.writeHead(200, { 'Content-Type': out.contentType, 'Content-Length': out.audio.length });
         res.end(out.audio);
+        return;
+      }
+
+      // --- Speech-to-text: POST /api/stt {audio, language} ---
+      // The mic records audio in the page and sends it here as a base64
+      // audio data URL; the server transcribes it with OpenRouter
+      // Whisper and returns {text}. This is the mic's only path: the
+      // phone's built-in speech recognition aborts immediately in some
+      // browsers, so the app no longer uses it. Signed-in or anonymous —
+      // anonymous users get a transcript too, just without a usage row.
+      if (req.method === 'POST' && url.pathname === '/api/stt') {
+        const session = await getWebSession(sql, req);
+        const parsed = await readJsonBody(req, MAX_CHAT_BODY_BYTES);
+        if (parsed.error) {
+          sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
+          return;
+        }
+        const body = parsed.body ?? {};
+        const audio = typeof body.audio === 'string' ? body.audio : '';
+        const comma = audio.indexOf(',');
+        const header = comma === -1 ? '' : audio.slice(0, comma);
+        const b64 = comma === -1 ? '' : audio.slice(comma + 1);
+        const hm = header.match(/^data:audio\/([a-z0-9]+)/i);
+        if (!hm || !/;base64$/i.test(header) || !b64) {
+          sendJson(res, 400, { error: 'audio must be a base64 audio data URL' });
+          return;
+        }
+        const buf = Buffer.from(b64, 'base64');
+        if (!buf.length || buf.length > MAX_CHAT_BODY_BYTES) {
+          sendJson(res, 400, { error: 'audio is empty or too large' });
+          return;
+        }
+        const mimeType = 'audio/' + hm[1].toLowerCase();
+        const language = body.language === 'es' ? 'es' : 'en';
+        let out;
+        try {
+          out = await transcribeFn({ sql, userId: session?.userId ?? null, audioBuffer: buf, mimeType, language });
+        } catch {
+          sendJson(res, 502, { error: 'Could not transcribe right now.' });
+          return;
+        }
+        sendJson(res, 200, { text: out.text });
         return;
       }
 

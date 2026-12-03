@@ -31,7 +31,7 @@ import {
 } from './menu.mjs';
 import { writeJournalEntry, MEDIA_KINDS, MAX_MEDIA_BYTES, mediaBytes } from './journals.mjs';
 
-const RESOURCES = new Set(['stars', 'goals', 'contacts', 'appointments', 'journal']);
+const RESOURCES = new Set(['stars', 'goals', 'contacts', 'appointments', 'journal', 'profile']);
 
 function ok(status, json) {
   return { handled: true, status, json };
@@ -264,6 +264,109 @@ export async function handleMenuApi({ sql, session, method, pathname, body }) {
         return ok(201, {
           ok: true,
           entry: { id: entry.id, entryType: entry.entryType, mediaKind: entry.mediaKind, mediaUrl: entry.mediaUrl, createdAt: entry.createdAt },
+        });
+      }
+      return ok(405, { error: 'method not allowed' });
+    }
+
+    // --- Profile -----------------------------------------------------------
+    // Optional facts and preferences on the caller's own account row.
+    // Everything is optional; an empty profile is fine. Eligibility facts
+    // that changed (city, age, pets) are also written once as a session
+    // journal entry, so the decider already knows them and does not ask
+    // again — the same memory path the orchestrator uses.
+    if (resource === 'profile') {
+      if (!id && m === 'GET') {
+        const rows = await sql`
+          SELECT display_name, nickname, age, pets, city, theme, language, voice, profile_photo
+          FROM users WHERE id = ${userId}`;
+        if (!rows[0]) return notFound();
+        const p = rows[0];
+        return ok(200, {
+          profile: {
+            name: p.display_name ?? null, nickname: p.nickname ?? null,
+            age: p.age ?? null, pets: p.pets ?? null, city: p.city ?? null,
+            theme: p.theme ?? null, language: p.language ?? null,
+            voice: p.voice ?? null, profilePhoto: p.profile_photo ?? null,
+          },
+        });
+      }
+      if (!id && (m === 'POST' || m === 'PATCH')) {
+        const b = bodyObject(body);
+        if (!b) return badRequest('request body is required');
+        const patch = {};
+        if (b.name !== undefined) {
+          if (!hasText(b.name)) return badRequest('name must not be empty');
+          patch.display_name = String(b.name).trim().slice(0, 120);
+        }
+        if (b.nickname !== undefined) {
+          patch.nickname = hasText(b.nickname) ? String(b.nickname).trim().slice(0, 120) : null;
+        }
+        if (b.age !== undefined) {
+          if (b.age === null || b.age === '') { patch.age = null; }
+          else {
+            const n = Number(b.age);
+            if (!Number.isInteger(n) || n < 0 || n > 120) return badRequest('age must be a whole number from 0 to 120');
+            patch.age = n;
+          }
+        }
+        if (b.pets !== undefined) {
+          patch.pets = hasText(b.pets) ? String(b.pets).trim().slice(0, 200) : null;
+        }
+        if (b.city !== undefined) {
+          patch.city = hasText(b.city) ? String(b.city).trim().slice(0, 120) : null;
+        }
+        if (b.theme !== undefined) {
+          if (b.theme !== null && b.theme !== 'light' && b.theme !== 'dark') return badRequest('theme must be "light" or "dark"');
+          patch.theme = b.theme;
+        }
+        if (b.language !== undefined) {
+          if (b.language !== null && b.language !== 'en' && b.language !== 'es') return badRequest('language must be "en" or "es"');
+          patch.language = b.language;
+        }
+        if (b.voice !== undefined) {
+          if (b.voice !== null && b.voice !== '1' && b.voice !== '2') return badRequest('voice must be "1" or "2"');
+          patch.voice = b.voice;
+        }
+        if (b.profilePhoto !== undefined) {
+          if (b.profilePhoto === null || b.profilePhoto === '') { patch.profile_photo = null; }
+          else {
+            if (typeof b.profilePhoto !== 'string' || !b.profilePhoto.startsWith('data:image/')) return badRequest('profile photo must be an image data URL');
+            if (b.profilePhoto.length > 500000) return badRequest('profile photo is too large');
+            patch.profile_photo = b.profilePhoto;
+          }
+        }
+        if (!Object.keys(patch).length) return badRequest('nothing to save');
+        // Only write a memory note for eligibility facts that changed.
+        const before = await sql`
+          SELECT city, age, pets FROM users WHERE id = ${userId}`;
+        const keys = Object.keys(patch);
+        const sets = keys.map((k, i) => `${k} = $${i + 1}`).join(', ');
+        const values = keys.map((k) => patch[k]);
+        values.push(userId);
+        const updated = await sql.query(
+          `UPDATE users SET ${sets}, updated_at = now() WHERE id = $${values.length} RETURNING display_name, nickname, age, pets, city, theme, language, voice, profile_photo`,
+          values,
+        );
+        if (!updated[0]) return notFound();
+        const facts = [];
+        const old = before[0] || {};
+        if (patch.city !== undefined && patch.city && patch.city !== old.city) facts.push(`lives in ${patch.city}`);
+        if (patch.age !== undefined && patch.age !== null && patch.age !== old.age) facts.push(`age ${patch.age}`);
+        if (patch.pets !== undefined && patch.pets && patch.pets !== old.pets) facts.push(`pets: ${patch.pets}`);
+        if (facts.length) {
+          try {
+            await writeJournalEntry({ userId, entryText: `Profile: ${facts.join('; ')}.`, entryType: 'session', source: 'user' });
+          } catch { /* Profile saved; the memory note is best-effort. */ }
+        }
+        const p = updated[0];
+        return ok(200, {
+          profile: {
+            name: p.display_name ?? null, nickname: p.nickname ?? null,
+            age: p.age ?? null, pets: p.pets ?? null, city: p.city ?? null,
+            theme: p.theme ?? null, language: p.language ?? null,
+            voice: p.voice ?? null, profilePhoto: p.profile_photo ?? null,
+          },
         });
       }
       return ok(405, { error: 'method not allowed' });

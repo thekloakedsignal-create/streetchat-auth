@@ -25,21 +25,7 @@ import { chat, normalizeAttachments } from './chat.mjs';
 import { submitPeerAdvice, listPendingPeerAdvice, reviewPeerAdvice } from './peer_advice.mjs';
 import { summarizeToJournal } from './journals.mjs';
 import { synthesizeSpeech, generateImage, generateSong, generateVideo, getVideoJob } from './media.mjs';
-import { listUserFiles, getUserFile, deleteUserFile, putUserFile } from './storage.mjs';
-import { createS3Client } from './s3client.mjs';
-
-// Documents storage (S3) is optional: listing works from the database
-// alone, but upload/download/delete need the S3 client. When the keys
-// are not configured the client is null and those routes say so plainly
-// instead of pretending the file was saved.
-let s3Client = null;
-let s3Tried = false;
-function getS3() {
-  if (s3Tried) return s3Client;
-  s3Tried = true;
-  try { s3Client = createS3Client(); } catch { s3Client = null; }
-  return s3Client;
-}
+import { listUserFiles, getUserFileDb, deleteUserFileDb, putUserFileDb } from './storage.mjs';
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB; TextBee payloads are a few hundred bytes
 const MAX_API_BODY_BYTES = 64 * 1024; // 64 KB for JSON API bodies
@@ -899,9 +885,9 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
 
       // --- Important Documents: GET /api/documents, POST /api/documents,
       // GET /api/documents/:id (download), DELETE /api/documents/:id ---
-      // One private folder per user (storage.mjs). Listing reads the
-      // database only; upload/download/delete need S3, and say so plainly
-      // when it is not configured. Signed in only.
+      // One private folder per user (storage.mjs). Files live in Neon
+      // (user_files.data) — no object storage, so uploads never fail for
+      // storage that was never set up. Signed in only.
       if (url.pathname === '/api/documents' || url.pathname.startsWith('/api/documents/')) {
         const session = await getWebSession(sql, req);
         if (!session) {
@@ -920,11 +906,6 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           return;
         }
         if (req.method === 'POST' && !docId) {
-          const s3 = getS3();
-          if (!s3) {
-            sendJson(res, 503, { error: 'Document storage is not set up on this server yet.' });
-            return;
-          }
           const parsed = await readJsonBody(req, MAX_CHAT_BODY_BYTES);
           if (parsed.error) {
             sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
@@ -944,7 +925,7 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
             return;
           }
           const kind = mimeType.startsWith('image/') ? 'image' : 'document';
-          const file = await putUserFile(s3, sql, {
+          const file = await putUserFileDb(sql, {
             userId: session.userId, kind,
             filename: typeof b.filename === 'string' && b.filename.trim() ? b.filename.trim() : 'document',
             mimeType, body,
@@ -953,12 +934,7 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           return;
         }
         if (req.method === 'GET' && docId) {
-          const s3 = getS3();
-          if (!s3) {
-            sendJson(res, 503, { error: 'Document storage is not set up on this server yet.' });
-            return;
-          }
-          const file = await getUserFile(s3, sql, { userId: session.userId, fileId: docId });
+          const file = await getUserFileDb(sql, { userId: session.userId, fileId: docId });
           if (!file) {
             sendJson(res, 404, { error: 'not found' });
             return;
@@ -973,12 +949,7 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           return;
         }
         if (req.method === 'DELETE' && docId) {
-          const s3 = getS3();
-          if (!s3) {
-            sendJson(res, 503, { error: 'Document storage is not set up on this server yet.' });
-            return;
-          }
-          const removed = await deleteUserFile(s3, sql, { userId: session.userId, fileId: docId });
+          const removed = await deleteUserFileDb(sql, { userId: session.userId, fileId: docId });
           if (!removed) {
             sendJson(res, 404, { error: 'not found' });
             return;

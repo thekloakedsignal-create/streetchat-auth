@@ -95,3 +95,38 @@ export async function deleteUserFile(s3, sql, { userId, fileId }) {
   await sql`DELETE FROM user_files WHERE id = ${fileId} AND user_id = ${userId}`;
   return true;
 }
+
+// --- Neon-backed files (no object storage) ---------------------------------
+// Important Documents stores its bytes in the database itself
+// (user_files.data). One store, no S3 gate: a document upload never 503s
+// for storage that was never set up. The S3-backed functions above stay
+// for the Studio file saves that explicitly opt into them.
+export async function putUserFileDb(sql, { userId, kind, filename, mimeType, body }) {
+  assertKind(kind);
+  if (!userId) throw new Error('userId is required.');
+  const safeName = sanitizeFilename(filename);
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(body);
+  if (!buf.length || buf.length > 5 * 1024 * 1024) throw new Error('documents up to 5 MB');
+  const rows = await sql`
+    INSERT INTO user_files (user_id, bucket, storage_key, filename, kind, mime_type, size_bytes, data)
+    VALUES (${userId}, NULL, NULL, ${safeName}, ${kind}, ${mimeType || null}, ${buf.length}, ${buf})
+    RETURNING id, user_id, filename, kind, mime_type, size_bytes, created_at`;
+  return rows[0];
+}
+
+export async function getUserFileDb(sql, { userId, fileId }) {
+  if (!userId || !fileId) throw new Error('userId and fileId are required.');
+  const rows = await sql`
+    SELECT id, filename, kind, mime_type, size_bytes, data
+    FROM user_files WHERE id = ${fileId} AND user_id = ${userId}`;
+  if (!rows[0] || rows[0].data === null) return null;
+  return { ...rows[0], body: rows[0].data };
+}
+
+export async function deleteUserFileDb(sql, { userId, fileId }) {
+  if (!userId || !fileId) throw new Error('userId and fileId are required.');
+  const rows = await sql`
+    DELETE FROM user_files WHERE id = ${fileId} AND user_id = ${userId}
+    RETURNING id`;
+  return rows.length > 0;
+}

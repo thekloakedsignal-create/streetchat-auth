@@ -17,6 +17,7 @@ import {
   listStars,
   addStar,
   removeStar,
+  getStarDetail,
   listGoals,
   addGoal,
   updateGoal,
@@ -86,6 +87,10 @@ export async function handleMenuApi({ sql, session, method, pathname, body }) {
     // --- Stars -------------------------------------------------------------
     if (resource === 'stars') {
       if (!id && m === 'GET') return ok(200, { stars: await listStars(sql, userId) });
+      if (id && !sub && m === 'GET') {
+        const star = await getStarDetail(sql, userId, id);
+        return star ? ok(200, { star }) : notFound();
+      }
       if (!id && m === 'POST') {
         const b = bodyObject(body);
         if (!b) return badRequest('request body is required');

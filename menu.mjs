@@ -114,6 +114,46 @@ export async function removeStar(sql, userId, starId) {
   return rows.length > 0;
 }
 
+// One starred resource with the information behind it: the saved chunk's
+// text (or the document's first chunk when only a document was saved),
+// plus the document title, category, and source page. Returns null when
+// the star does not exist or belongs to another user.
+export async function getStarDetail(sql, userId, starId) {
+  requireUserId(userId);
+  if (!starId) return null;
+  const stars = await sql`
+    SELECT id, user_id, document_id, chunk_id, note, created_at
+    FROM starred_resources WHERE id = ${starId} AND user_id = ${userId}`;
+  if (!stars.length) return null;
+  const s = stars[0];
+  let content = null, docTitle = null, sourceUrl = null, category = null;
+  if (s.chunk_id != null) {
+    const rows = await sql`
+      SELECT c.text AS chunk_text, d.title AS doc_title, d.source_url, d.category
+      FROM chunks c JOIN documents d ON d.id = c.document_id
+      WHERE c.id = ${s.chunk_id}`;
+    if (rows.length) {
+      content = rows[0].chunk_text;
+      docTitle = rows[0].doc_title;
+      sourceUrl = rows[0].source_url;
+      category = rows[0].category;
+    }
+  } else if (s.document_id != null) {
+    const docs = await sql`
+      SELECT title, source_url, category FROM documents WHERE id = ${s.document_id}`;
+    if (docs.length) {
+      docTitle = docs[0].title;
+      sourceUrl = docs[0].source_url;
+      category = docs[0].category;
+      const first = await sql`
+        SELECT text FROM chunks WHERE document_id = ${s.document_id}
+        ORDER BY chunk_index ASC LIMIT 1`;
+      if (first.length) content = first[0].text;
+    }
+  }
+  return { ...starOut(s), docTitle, sourceUrl, category, content };
+}
+
 // --- Goals + progress ------------------------------------------------------
 
 export async function listGoals(sql, userId) {

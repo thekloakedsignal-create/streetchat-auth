@@ -184,6 +184,10 @@
       .resource-main b{font-size:1rem}
       .resource-main p{font-size:.9rem; color:var(--muted); margin:4px 0 6px}
       .resource-main a{color:var(--accent-ink); font-weight:700; text-decoration:none}
+      .resource-title{background:none; border:0; padding:0; margin:0; font:inherit; font-size:1rem; font-weight:700; text-align:left; color:var(--ink); cursor:pointer}
+      #starDlg{width:min(92vw,560px)}
+      .star-body{max-height:60vh; overflow:auto; line-height:1.55; font-size:.95rem}
+      .star-body a{color:var(--accent-ink); font-weight:700}
       .star-btn{width:48px; height:48px; border-radius:0; border:1px solid var(--line); background:var(--surface); font-size:1.35rem; line-height:1; cursor:pointer; color:#9a9aa5; flex-shrink:0}
       .star-btn.starred{background:#fff7cc; border-color:#e6c200; color:#b58900}
       @media (prefers-color-scheme:dark){ .star-btn.starred{background:#2a2400; color:#ffd60a} }
@@ -1046,6 +1050,13 @@
       <div class="dlg-actions"><button class="dlg-cancel" type="button" id="smsTermsLater" data-i18n="smsTermsLater">Not now</button><button class="dlg-go" type="button" id="smsTermsGo" data-i18n="smsTermsGo">I understand — continue</button></div>
     </dialog>
 
+    <dialog id="starDlg" aria-labelledby="starDlgTitle">
+      <h2 id="starDlgTitle">Saved resource</h2>
+      <p class="muted" id="starDlgSource"></p>
+      <div class="star-body" id="starDlgBody"></div>
+      <div class="dlg-actions"><button class="dlg-go" type="button" id="starDlgClose">Close</button></div>
+    </dialog>
+
     <script>
       (function () {
         var root = document.documentElement;
@@ -1826,13 +1837,41 @@
           starredItems.forEach(function(s){
             var el=document.createElement('article'); el.className='resource';
             var main=document.createElement('div'); main.className='resource-main';
-            var b=document.createElement('b'); b.textContent=s.note||'Saved resource'; main.appendChild(b);
+            var t=document.createElement('button'); t.type='button'; t.className='resource-title'; t.textContent=s.note||'Saved resource';
+            t.addEventListener('click', function(){ openStar(s.id); });
+            main.appendChild(t);
             el.appendChild(main);
             var rm=document.createElement('button'); rm.type='button'; rm.className='star-btn starred'; rm.textContent='✕'; rm.setAttribute('aria-label','Remove from starred');
             rm.addEventListener('click', function(){ fetch(API_BASE+'/api/stars/'+encodeURIComponent(s.id), {method:'DELETE', credentials:'include'}).then(function(){ loadStars(); }).catch(function(){ loadStars(); }); });
             el.appendChild(rm); list.appendChild(el);
           });
         }
+        // Tap a starred title to open the information behind it: the saved
+        // chunk's text, with the document title and a link to the source page.
+        function openStar(starId){
+          var dlg=document.getElementById('starDlg'); if(!dlg) return;
+          var title=document.getElementById('starDlgTitle'), src=document.getElementById('starDlgSource'), body=document.getElementById('starDlgBody');
+          if(title) title.textContent='Saved resource';
+          if(src) src.textContent='';
+          if(body) body.textContent='Loading…';
+          if(typeof dlg.showModal==='function') dlg.showModal();
+          fetch(API_BASE+'/api/stars/'+encodeURIComponent(starId), {credentials:'include'}).then(function(res){ return res.ok ? res.json() : null; }).then(function(data){
+            var st=data && data.star;
+            if(!st){ if(body) body.textContent='Could not open it — please try again.'; return; }
+            if(title) title.textContent=st.note||st.docTitle||'Saved resource';
+            if(src) src.textContent=st.docTitle ? ('From: '+st.docTitle+(st.category ? ' · '+st.category : '')) : '';
+            if(body){
+              if(st.content){ body.innerHTML=renderMd(st.content); }
+              else { body.textContent='No information saved for this resource.'; }
+              if(st.sourceUrl){
+                var p=document.createElement('p'); var a=document.createElement('a');
+                a.href=st.sourceUrl; a.target='_blank'; a.rel='noopener'; a.textContent='Open the source page';
+                p.appendChild(a); body.appendChild(p);
+              }
+            }
+          }).catch(function(){ if(body) body.textContent='Could not open it — please try again.'; });
+        }
+        document.getElementById('starDlgClose').addEventListener('click', function(){ var d=document.getElementById('starDlg'); if(d) d.close(); });
         function loadStars(){
           if(!signedIn){ starredItems=[]; renderStars(); return; }
           fetch(API_BASE+'/api/stars', {credentials:'include'}).then(function(res){ return res.json().catch(function(){ return null; }); }).then(function(data){

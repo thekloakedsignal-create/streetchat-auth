@@ -1042,6 +1042,10 @@
       <div class="dlg-actions"><button class="dlg-go" type="button" id="choiceCreate" data-i18n="choiceCreate">Create account</button><button class="dlg-go" type="button" id="choiceLogin" data-i18n="choiceLogin">Log in</button><button class="dlg-cancel" type="button" id="choiceAnon" data-i18n="choiceAnon">Continue anonymously</button></div>
       <p class="form-note" data-i18n="choiceNote">Anonymous chat is not saved — no journal, no saved help. Create an account to keep them.</p>
     </dialog>
+    <dialog id="voicePickDlg" aria-labelledby="voicePickTitle">
+      <h2 id="voicePickTitle" data-i18n="voicePickTitle">Male or female voice?</h2>
+      <div class="dlg-actions"><button class="dlg-go" type="button" id="voicePickMale" data-i18n="voicePickMale">Male</button><button class="dlg-go" type="button" id="voicePickFemale" data-i18n="voicePickFemale">Female</button></div>
+    </dialog>
 
     <dialog id="smsTermsDlg" aria-labelledby="smsTermsTitle">
       <h2 id="smsTermsTitle" data-i18n="smsTermsTitle">Text messages — the terms</h2>
@@ -1274,10 +1278,10 @@
         });
 
         /* ===== Language & Voice (English / Español · Male / Female) ===== */
-        var currentLang='en', currentVoice='1';
+        var currentLang='en', currentVoice='1', voiceChosen=false;
         var STR={
-          en:{voice1:'Male',voice2:'Female',login:'Login',textSms:'Text (SMS)',smsNote:'Text StreetChat from any phone that can text:',smsNote2:'Same account, same help — by text. Standard message rates may apply.',home:'← Home',language:'Language',voice:'Voice',drawerTitle:'Your StreetChat',drawerSub:'Your saved help, journal, goals & people — in one place.',askAnything:'Ask anything',askSub:'Shelter tonight, a bus route, food today, help filling out a benefits form — ask in your own words, in English or Spanish. Tap Menu for your starred resources, journal, goals, contacts and calendar.',commonAsk:'Common things people ask',keyNumbers:'Key numbers',hearSample:'▶ Hear a sample',stop:'Stop',listen:'🔊 Listen',send:'Send',voiceMode:'Voice mode',voiceHint:'Pick the voice that reads answers out loud — then tap “Tap to talk” and say your question, or tap Listen on any answer.',tapTalk:'🎤 Tap to talk',choiceTitle:'Chat with an account, or anonymously?',choiceText:'Would you like to create an account or log in, or continue chatting anonymously?',choiceCreate:'Create account',choiceLogin:'Log in',choiceAnon:'Continue anonymously',choiceNote:'Anonymous chat is not saved — no journal, no saved help. Create an account to keep them.',smsTermsTitle:'Text messages — the terms',smsTermsIntro:'Before you chat, here are the SMS Terms & Privacy Policy. You only see this once for this account.',smsTermsLater:'Not now',smsTermsGo:'I understand — continue',anonGreeting:"You're chatting anonymously — nothing is saved. Ask me about shelter, food, rides, benefits, pets, or how to file a complaint. Create an account any time to save your help and journal.",loginToUse:'Log in to use this feature.'},
-          es:{voice1:'Masculina',voice2:'Femenina',login:'Iniciar sesión',textSms:'Texto (SMS)',smsNote:'Manda un texto a StreetChat desde cualquier teléfono que pueda mandar textos:',smsNote2:'La misma cuenta, la misma ayuda — por texto. Pueden aplicar tarifas de mensajes.',home:'← Inicio',language:'Idioma',voice:'Voz',drawerTitle:'Tu StreetChat',drawerSub:'Tu ayuda guardada, diario, metas y contactos — en un solo lugar.',askAnything:'Pregunta lo que sea',askSub:'Refugio esta noche, una ruta de autobús, comida hoy, ayuda con un formulario de beneficios — pregunta con tus propias palabras, en inglés o español. Toca Menú para tus recursos guardados, diario, metas, contactos y calendario.',commonAsk:'Lo que la gente pregunta seguido',keyNumbers:'Números clave',hearSample:'▶ Escuchar una muestra',stop:'Parar',listen:'🔊 Escuchar',send:'Enviar',voiceMode:'Modo de voz',voiceHint:'Elige la voz que lee las respuestas en voz alta — luego toca “Toca para hablar” y di tu pregunta, o toca Escuchar en cualquier respuesta.',tapTalk:'🎤 Toca para hablar',choiceTitle:'¿Chatear con una cuenta, o de forma anónima?',choiceText:'¿Quieres crear una cuenta o iniciar sesión, o seguir chateando de forma anónima?',choiceCreate:'Crear cuenta',choiceLogin:'Iniciar sesión',choiceAnon:'Seguir de forma anónima',choiceNote:'El chat anónimo no se guarda — ni diario, ni ayuda guardada. Crea una cuenta para guardarlos.',smsTermsTitle:'Mensajes de texto — los términos',smsTermsIntro:'Antes de chatear, estos son los Términos y Política de Privacidad de SMS. Solo los ves una vez para esta cuenta.',smsTermsLater:'Ahora no',smsTermsGo:'Entendido — continuar',anonGreeting:'Estás chateando de forma anónima — nada se guarda. Pregúntame sobre refugio, comida, transporte, beneficios, mascotas o cómo presentar una queja. Crea una cuenta cuando quieras para guardar tu ayuda y tu diario.',loginToUse:'Inicia sesión para usar esta función.'}
+          en:{voice1:'Male',voice2:'Female',voicePickTitle:'Male or female voice?',voicePickMale:'Male',voicePickFemale:'Female',login:'Login',textSms:'Text (SMS)',smsNote:'Text StreetChat from any phone that can text:',smsNote2:'Same account, same help — by text. Standard message rates may apply.',home:'← Home',language:'Language',voice:'Voice',drawerTitle:'Your StreetChat',drawerSub:'Your saved help, journal, goals & people — in one place.',askAnything:'Ask anything',askSub:'Shelter tonight, a bus route, food today, help filling out a benefits form — ask in your own words, in English or Spanish. Tap Menu for your starred resources, journal, goals, contacts and calendar.',commonAsk:'Common things people ask',keyNumbers:'Key numbers',hearSample:'▶ Hear a sample',stop:'Stop',listen:'🔊 Listen',send:'Send',voiceMode:'Voice mode',voiceHint:'Pick the voice that reads answers out loud — then tap “Tap to talk” and say your question, or tap Listen on any answer.',tapTalk:'🎤 Tap to talk',choiceTitle:'Chat with an account, or anonymously?',choiceText:'Would you like to create an account or log in, or continue chatting anonymously?',choiceCreate:'Create account',choiceLogin:'Log in',choiceAnon:'Continue anonymously',choiceNote:'Anonymous chat is not saved — no journal, no saved help. Create an account to keep them.',smsTermsTitle:'Text messages — the terms',smsTermsIntro:'Before you chat, here are the SMS Terms & Privacy Policy. You only see this once for this account.',smsTermsLater:'Not now',smsTermsGo:'I understand — continue',anonGreeting:"You're chatting anonymously — nothing is saved. Ask me about shelter, food, rides, benefits, pets, or how to file a complaint. Create an account any time to save your help and journal.",loginToUse:'Log in to use this feature.'},
+          es:{voice1:'Masculina',voice2:'Femenina',voicePickTitle:'¿Voz masculina o femenina?',voicePickMale:'Masculina',voicePickFemale:'Femenina',login:'Iniciar sesión',textSms:'Texto (SMS)',smsNote:'Manda un texto a StreetChat desde cualquier teléfono que pueda mandar textos:',smsNote2:'La misma cuenta, la misma ayuda — por texto. Pueden aplicar tarifas de mensajes.',home:'← Inicio',language:'Idioma',voice:'Voz',drawerTitle:'Tu StreetChat',drawerSub:'Tu ayuda guardada, diario, metas y contactos — en un solo lugar.',askAnything:'Pregunta lo que sea',askSub:'Refugio esta noche, una ruta de autobús, comida hoy, ayuda con un formulario de beneficios — pregunta con tus propias palabras, en inglés o español. Toca Menú para tus recursos guardados, diario, metas, contactos y calendario.',commonAsk:'Lo que la gente pregunta seguido',keyNumbers:'Números clave',hearSample:'▶ Escuchar una muestra',stop:'Parar',listen:'🔊 Escuchar',send:'Enviar',voiceMode:'Modo de voz',voiceHint:'Elige la voz que lee las respuestas en voz alta — luego toca “Toca para hablar” y di tu pregunta, o toca Escuchar en cualquier respuesta.',tapTalk:'🎤 Toca para hablar',choiceTitle:'¿Chatear con una cuenta, o de forma anónima?',choiceText:'¿Quieres crear una cuenta o iniciar sesión, o seguir chateando de forma anónima?',choiceCreate:'Crear cuenta',choiceLogin:'Iniciar sesión',choiceAnon:'Seguir de forma anónima',choiceNote:'El chat anónimo no se guarda — ni diario, ni ayuda guardada. Crea una cuenta para guardarlos.',smsTermsTitle:'Mensajes de texto — los términos',smsTermsIntro:'Antes de chatear, estos son los Términos y Política de Privacidad de SMS. Solo los ves una vez para esta cuenta.',smsTermsLater:'Ahora no',smsTermsGo:'Entendido — continuar',anonGreeting:'Estás chateando de forma anónima — nada se guarda. Pregúntame sobre refugio, comida, transporte, beneficios, mascotas o cómo presentar una queja. Crea una cuenta cuando quieras para guardar tu ayuda y tu diario.',loginToUse:'Inicia sesión para usar esta función.'}
         };
         var GREETING={en:"Hey — I'm StreetChat. Ask me about shelter, food, rides, benefits, pets, or how to file a complaint. Straight answers, no judgment. Tap Menu for phone numbers, your starred resources, journal, goals, contacts and calendar.",es:"Hola — soy StreetChat. Pregúntame sobre refugio, comida, transporte, beneficios, mascotas o cómo presentar una queja. Respuestas directas, sin juicios. Toca Menú para los números de teléfono, tus recursos guardados, diario, metas, contactos y calendario."};
         // First-time rundown — Rose's exact wording (2026-11-28). Shown
@@ -1296,13 +1300,11 @@
         /* ===== Speech =====
            The gentle voices (Male / Female) are the server's HeyGen
            Voice Turbo voices — they are NOT built into any phone. The
-           Listen buttons therefore ask the live server for real audio
-           first (POST /api/tts, same session cookie as chat) and play
+           Listen buttons ask the live server for real audio
+           (POST /api/tts, same session cookie as chat) and play
            what comes back: HeyGen answers 44.1 kHz mono PCM, the Fish
-           Audio fallback answers mp3. Only if the server cannot be
-           reached at all does the phone's built-in voice read the text,
-           and then at natural pitch — pitch-shifting a built-in robot
-           voice is what made it sound like an eight-bit demon. */
+           Audio fallback answers mp3. There is no phone fallback voice:
+           if the server voice fails, it tries the server once more. */
         var ttsCtx=null, ttsSource=null, ttsEl=null, ttsToken=0;
         /* Stop a reply being read out. The server audio (HeyGen / Fish)
            is stopped directly. The phone's built-in speech system is
@@ -1314,10 +1316,6 @@
           ttsToken++;
           if(ttsSource){ try{ ttsSource.stop(); }catch(e){} ttsSource=null; }
           if(ttsEl){ try{ ttsEl.pause(); }catch(e){} ttsEl=null; }
-        }
-        function stopSpeech(){
-          stopSpokenAudio();
-          if('speechSynthesis' in window) window.speechSynthesis.cancel();
         }
         function playPcm(buf){
           var AC=window.AudioContext||window.webkitAudioContext; if(!AC) return false;
@@ -1332,63 +1330,37 @@
             src.start(); return true;
           }catch(e){ return false; }
         }
-        function pickVoice(langCode){
-          if(!('speechSynthesis' in window)) return null;
-          var vs=window.speechSynthesis.getVoices(); if(!vs.length) return null;
-          var pref=langCode==='es' ? ['es-US','es-MX','es-ES','es'] : ['en-US','en'];
-          var pool=[];
-          for(var p=0;p<pref.length && !pool.length;p++){ pool=vs.filter(function(v){ return v.lang && v.lang.toLowerCase().indexOf(pref[p].toLowerCase())===0; }); }
-          if(!pool.length) pool=vs;
-          var novelty=/albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|fred|good news|hysterical|pipe organ|trinoids|whisper|zarvox|junior|ralph|novelty|robot/i;
-          var clean=pool.filter(function(v){ return !novelty.test(v.name); });
-          if(clean.length) pool=clean;
-          var one=/vincent|david|daniel|alex|george|jorge|diego|carlos|male/i, two=/noelle|zira|samantha|paulina|monica|lucia|elena|female/i;
-          var want=currentVoice==='1'?one:two, other=currentVoice==='1'?two:one;
-          for(var i=0;i<pool.length;i++){ if(want.test(pool[i].name)) return pool[i]; }
-          var hq=pool.filter(function(v){ return /premium|enhanced|natural|neural|siri|google/i.test(v.name) && !other.test(v.name); });
-          if(hq.length) return hq[0];
-          var rest=pool.filter(function(v){ return !other.test(v.name); });
-          return (currentVoice==='1' ? (rest[0]||pool[0]) : (rest[1]||rest[0]||pool[1]||pool[0]));
-        }
-        function speakFallback(text){
-          if(!('speechSynthesis' in window) || !text) return;
-          window.speechSynthesis.cancel();
-          var u=new SpeechSynthesisUtterance(text);
-          var langCode=currentLang==='es'?'es':'en';
-          u.lang=currentLang==='es'?'es-MX':'en-US';
-          var v=pickVoice(langCode); if(v){ u.voice=v; u.lang=v.lang; }
-          u.pitch=1; u.rate=1;
-          window.speechSynthesis.speak(u);
-        }
         function speakText(text){
           if(!text) return;
           // Spoken replies should sound like speech, not markup: strip
           // bold/italic markers and link syntax, drop bare URLs.
           text=String(text).replace(/\*\*([^*]+)\*\*/g,'$1').replace(/(^|[^*\w])\*([^*]+)\*/g,'$1$2').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/https?:\/\/\S+/g,'');
-          stopSpeech();
+          stopSpokenAudio();
           var token=ttsToken;
-          var ctrl=null, timer=null;
-          try{
-            if(window.AbortController){ ctrl=new AbortController(); timer=window.setTimeout(function(){ try{ ctrl.abort(); }catch(e){} }, API_TIMEOUT_MS); }
-            fetch(API_BASE+'/api/tts', { method:'POST', headers:{'Content-Type':'application/json'}, credentials:'include', body:JSON.stringify({ text:text, voice:(currentVoice==='1'?'voice1':'voice2'), language:(currentLang==='es'?'es':'en') }), signal:(ctrl?ctrl.signal:undefined) })
-              .then(function(res){
-                if(timer) window.clearTimeout(timer);
-                var ct=(res.headers.get('Content-Type')||'').toLowerCase();
-                if(!res.ok || ct.indexOf('json')>=0) throw new Error('tts unavailable');
-                return res.arrayBuffer().then(function(buf){ return { buf:buf, ct:ct }; });
-              })
-              .then(function(r){
-                if(token!==ttsToken) return;
-                if(r.ct.indexOf('pcm')>=0 || r.ct.indexOf('octet-stream')>=0){ if(!playPcm(r.buf)) speakFallback(text); return; }
-                var url=URL.createObjectURL(new Blob([r.buf], { type:r.ct||'audio/mpeg' }));
-                var a=new Audio(url); ttsEl=a;
-                a.onended=function(){ if(ttsEl===a) ttsEl=null; try{ URL.revokeObjectURL(url); }catch(e){} };
-                var p=a.play(); if(p && p.catch) p.catch(function(){ if(token===ttsToken) speakFallback(text); });
-              })
-              .catch(function(){ if(timer) window.clearTimeout(timer); if(token===ttsToken) speakFallback(text); });
-          }catch(e){ speakFallback(text); }
+          function attempt(n){
+            var ctrl=null, timer=null;
+            try{
+              if(window.AbortController){ ctrl=new AbortController(); timer=window.setTimeout(function(){ try{ ctrl.abort(); }catch(e){} }, API_TIMEOUT_MS); }
+              fetch(API_BASE+'/api/tts', { method:'POST', headers:{'Content-Type':'application/json'}, credentials:'include', body:JSON.stringify({ text:text, voice:(currentVoice==='1'?'voice1':'voice2'), language:(currentLang==='es'?'es':'en') }), signal:(ctrl?ctrl.signal:undefined) })
+                .then(function(res){
+                  if(timer) window.clearTimeout(timer);
+                  var ct=(res.headers.get('Content-Type')||'').toLowerCase();
+                  if(!res.ok || ct.indexOf('json')>=0) throw new Error('tts unavailable');
+                  return res.arrayBuffer().then(function(buf){ return { buf:buf, ct:ct }; });
+                })
+                .then(function(r){
+                  if(token!==ttsToken) return;
+                  if(r.ct.indexOf('pcm')>=0 || r.ct.indexOf('octet-stream')>=0){ if(!playPcm(r.buf) && n<1) attempt(n+1); return; }
+                  var url=URL.createObjectURL(new Blob([r.buf], { type:r.ct||'audio/mpeg' }));
+                  var a=new Audio(url); ttsEl=a;
+                  a.onended=function(){ if(ttsEl===a) ttsEl=null; try{ URL.revokeObjectURL(url); }catch(e){} };
+                  var p=a.play(); if(p && p.catch) p.catch(function(){ if(token===ttsToken && n<1) attempt(n+1); });
+                })
+                .catch(function(){ if(timer) window.clearTimeout(timer); if(token===ttsToken && n<1) attempt(n+1); });
+            }catch(e){ if(token===ttsToken && n<1) attempt(n+1); }
+          }
+          attempt(0);
         }
-        if('speechSynthesis' in window){ window.speechSynthesis.getVoices(); window.speechSynthesis.onvoiceschanged=function(){ window.speechSynthesis.getVoices(); }; }
         function applyLang(){
           var d=STR[currentLang]; root.setAttribute('lang', currentLang);
           document.querySelectorAll('[data-i18n]').forEach(function(el){ var k=el.getAttribute('data-i18n'); if(d[k]) el.textContent=d[k]; });
@@ -1410,7 +1382,7 @@
           document.querySelectorAll('[data-voice-btn]').forEach(function(b){ b.classList.toggle('active', b.getAttribute('data-voice-btn')===(currentVoice==='1'?'one':'two')); b.setAttribute('aria-pressed', String(b.getAttribute('data-voice-btn')===(currentVoice==='1'?'one':'two'))); });
         }
         document.querySelectorAll('[data-lang-btn]').forEach(function(b){ b.addEventListener('click', function(){ currentLang=b.getAttribute('data-lang-btn'); applyLang(); saveProfilePref({language:currentLang}); }); });
-        document.querySelectorAll('[data-voice-btn]').forEach(function(b){ b.addEventListener('click', function(){ currentVoice=b.getAttribute('data-voice-btn')==='one'?'1':'2'; applyVoice(); saveProfilePref({voice:currentVoice}); }); });
+        document.querySelectorAll('[data-voice-btn]').forEach(function(b){ b.addEventListener('click', function(){ currentVoice=b.getAttribute('data-voice-btn')==='one'?'1':'2'; voiceChosen=true; applyVoice(); saveProfilePref({voice:currentVoice}); }); });
 
         /* ===== Voice — the mic records, the server transcribes =====
            The phone's built-in speech recognition is not used: it
@@ -1423,7 +1395,7 @@
            to the console and the mic simply resets so it can be
            tapped again. */
         var micBtn=document.getElementById('micBtn'), voiceStatus=document.getElementById('voiceStatus');
-        var mediaRecorder=null, micStream=null, audioChunks=[], listening=false, recordTimer=null;
+        var mediaRecorder=null, micStream=null, audioChunks=[], listening=false, silenceTimer=null, silenceStart=0, silenceCount=0;
         function paintTalk(){
           micBtn.classList.toggle('listening', listening);
         }
@@ -1432,7 +1404,7 @@
         }
         function resetMic(){
           listening=false; paintTalk();
-          if(recordTimer){ clearTimeout(recordTimer); recordTimer=null; }
+          if(silenceTimer){ clearInterval(silenceTimer); silenceTimer=null; }
         }
         function sendRecording(){
           var mimeType=(mediaRecorder && mediaRecorder.mimeType) || 'audio/webm';
@@ -1468,6 +1440,12 @@
             return;
           }
           stopSpokenAudio();
+          try{ if(!ttsCtx){ var AC=window.AudioContext||window.webkitAudioContext; if(AC) ttsCtx=new AC(); } if(ttsCtx && ttsCtx.state==='suspended') ttsCtx.resume(); }catch(e){}
+          if(!voiceChosen){
+            var vp=document.getElementById('voicePickDlg');
+            if(vp && typeof vp.showModal==='function') vp.showModal();
+            return;
+          }
           voiceStatus.textContent = currentLang==='es' ? 'Empezando el micrófono…' : 'Starting the microphone…';
           navigator.mediaDevices.getUserMedia({ audio:true }).then(function(stream){
             micStream=stream;
@@ -1485,10 +1463,26 @@
             try{ mediaRecorder.start(); }catch(e){ releaseMic(); voiceStatus.textContent=''; try{ console.error('StreetChat mic: could not start recording', e); }catch(err){} return; }
             listening=true; paintTalk();
             voiceStatus.textContent = currentLang==='es' ? 'Escuchando… di tu pregunta.' : 'Listening… say your question.';
-            /* A question is seconds long; stop at 60 so the clip stays
-               inside the transcription service's time limit. */
-            if(recordTimer) clearTimeout(recordTimer);
-            recordTimer=setTimeout(function(){ if(listening){ resetMic(); try{ if(mediaRecorder && mediaRecorder.state!=='inactive') mediaRecorder.stop(); }catch(e){} } }, 60000);
+            try{
+              if(ttsCtx){
+                var micSrc=ttsCtx.createMediaStreamSource(stream);
+                var micAn=ttsCtx.createAnalyser(); micAn.fftSize=512; micSrc.connect(micAn);
+                var micBuf=new Uint8Array(micAn.fftSize);
+                silenceStart=Date.now(); silenceCount=0;
+                silenceTimer=setInterval(function(){
+                  if(!listening){ clearInterval(silenceTimer); silenceTimer=null; return; }
+                  micAn.getByteTimeDomainData(micBuf);
+                  var sum=0; for(var i=0;i<micBuf.length;i++){ var v=(micBuf[i]-128)/128; sum+=v*v; }
+                  var rms=Math.sqrt(sum/micBuf.length);
+                  if(rms<0.02){ silenceCount++; } else { silenceCount=0; }
+                  if(silenceCount>=20 && Date.now()-silenceStart>1000){
+                    clearInterval(silenceTimer); silenceTimer=null;
+                    resetMic();
+                    try{ if(mediaRecorder && mediaRecorder.state!=='inactive') mediaRecorder.stop(); }catch(e){}
+                  }
+                }, 200);
+              }
+            }catch(e){}
           }).catch(function(e){ voiceStatus.textContent=''; try{ console.error('StreetChat mic: cannot access microphone', e); }catch(err){} });
         });
 
@@ -1687,6 +1681,18 @@
         var choiceDlg=document.getElementById('choiceDlg'), smsTermsDlg=document.getElementById('smsTermsDlg');
         var smsTermsOnAccepted=null;
         function showChoiceDialog(){ if(choiceDlg && typeof choiceDlg.showModal==='function') choiceDlg.showModal(); }
+        /* Voice pick: asked the first time the mic is tapped when no voice
+           was ever chosen. No sample, just Male or Female. */
+        function pickVoiceAndStart(v){
+          currentVoice=v; voiceChosen=true; applyVoice(); saveProfilePref({voice:v});
+          var vp=document.getElementById('voicePickDlg'); if(vp) vp.close();
+          micBtn.click();
+        }
+        (function(){
+          var pm=document.getElementById('voicePickMale'), pf=document.getElementById('voicePickFemale');
+          if(pm) pm.addEventListener('click', function(){ pickVoiceAndStart('1'); });
+          if(pf) pf.addEventListener('click', function(){ pickVoiceAndStart('2'); });
+        })();
         function enterAnonymously(){
           anonMode=true;
           if(choiceDlg) choiceDlg.close();
@@ -2191,7 +2197,7 @@
           if(!p) return;
           if(p.theme){ root.setAttribute('data-theme', p.theme); paintThemeBtn(); }
           if(p.language){ currentLang=p.language; applyLang(); }
-          if(p.voice){ currentVoice=p.voice; applyVoice(); }
+          if(p.voice){ currentVoice=p.voice; voiceChosen=true; applyVoice(); }
           var av=document.getElementById('drawerAvatar'); if(av && p.profilePhoto) av.src=p.profilePhoto;
           var set=function(id,v){ var el=document.getElementById(id); if(el) el.value=(v===null||v===undefined)?'':v; };
           set('profileName', p.name); set('profileNickname', p.nickname);

@@ -1318,17 +1318,25 @@
           if(ttsEl){ try{ ttsEl.pause(); }catch(e){} ttsEl=null; }
         }
         function playPcm(buf){
-          var AC=window.AudioContext||window.webkitAudioContext; if(!AC) return false;
-          try{
-            if(!ttsCtx) ttsCtx=new AC();
-            if(ttsCtx.state==='suspended') ttsCtx.resume();
-            var view=new DataView(buf), n=Math.floor(buf.byteLength/2); if(!n) return false;
-            var ab=ttsCtx.createBuffer(1, n, 44100), ch=ab.getChannelData(0);
-            for(var i=0;i<n;i++){ ch[i]=view.getInt16(i*2, true)/32768; }
-            var src=ttsCtx.createBufferSource(); src.buffer=ab; src.connect(ttsCtx.destination);
-            ttsSource=src; src.onended=function(){ if(ttsSource===src) ttsSource=null; };
-            src.start(); return true;
-          }catch(e){ return false; }
+          var AC=window.AudioContext||window.webkitAudioContext; if(!AC) return Promise.resolve(false);
+          if(!ttsCtx){ try{ ttsCtx=new AC(); }catch(e){ return Promise.resolve(false); } }
+          var run=function(){
+            try{
+              var view=new DataView(buf), n=Math.floor(buf.byteLength/2); if(!n) return false;
+              var ab=ttsCtx.createBuffer(1, n, 44100), ch=ab.getChannelData(0);
+              for(var i=0;i<n;i++){ ch[i]=view.getInt16(i*2, true)/32768; }
+              var src=ttsCtx.createBufferSource(); src.buffer=ab; src.connect(ttsCtx.destination);
+              ttsSource=src; src.onended=function(){ if(ttsSource===src) ttsSource=null; };
+              src.start(); return true;
+            }catch(e){ return false; }
+          };
+          if(ttsCtx.state!=='suspended') return Promise.resolve(run());
+          var waited=false;
+          return new Promise(function(resolve){
+            var done=function(ok){ if(!waited){ waited=true; resolve(ok); } };
+            setTimeout(function(){ done(ttsCtx.state==='running' ? run() : false); }, 1000);
+            try{ ttsCtx.resume().then(function(){ done(ttsCtx.state==='running' ? run() : false); }).catch(function(){ done(false); }); }catch(e){ done(false); }
+          });
         }
         function speakText(text){
           if(!text) return;
@@ -1350,7 +1358,7 @@
                 })
                 .then(function(r){
                   if(token!==ttsToken) return;
-                  if(r.ct.indexOf('pcm')>=0 || r.ct.indexOf('octet-stream')>=0){ if(!playPcm(r.buf) && n<1) attempt(n+1); return; }
+                  if(r.ct.indexOf('pcm')>=0 || r.ct.indexOf('octet-stream')>=0){ playPcm(r.buf).then(function(ok){ if(!ok && n<1) attempt(n+1); }); return; }
                   var url=URL.createObjectURL(new Blob([r.buf], { type:r.ct||'audio/mpeg' }));
                   var a=new Audio(url); ttsEl=a;
                   a.onended=function(){ if(ttsEl===a) ttsEl=null; try{ URL.revokeObjectURL(url); }catch(e){} };

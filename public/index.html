@@ -164,6 +164,7 @@
       .form-stack textarea{min-height:96px; resize:vertical}
       #studio-image textarea, #studio-music textarea, #studio-video textarea{min-height:160px}
       .btn{background:var(--magenta); color:#fff; border:0; border-radius:0; padding:12px 16px; font-weight:700; cursor:pointer; min-height:48px; font-size:.98rem}
+      .btn.danger{background:#8b1a1a; color:#fff; border:0}
       .btn.secondary{background:var(--ink); color:var(--bg)}
       .btn.ghost{background:transparent; color:var(--ink); border:1px solid var(--line)}
       .btn.small{min-height:40px; padding:8px 12px; font-size:.9rem}
@@ -260,6 +261,7 @@
       .dlg-actions{display:flex; gap:10px; margin-top:20px}
       .dlg-actions button{flex:1; padding:11px; border-radius:0; font-size:1rem; cursor:pointer; min-height:46px}
       .dlg-go{background:var(--magenta); color:#fff; border:0}
+      .dlg-danger{background:#8b1a1a; color:#fff; border:0}
       .dlg-cancel{background:transparent; color:var(--ink); border:1px solid var(--line)}
       .form-note{font-size:.9rem; margin-top:12px; min-height:1.2em}
 
@@ -977,6 +979,11 @@
               <p class="form-note" id="profileNote" role="status"></p>
             </form>
           </div>
+          <div class="card" id="deleteAccountCard" hidden>
+            <h3 style="font-size:1rem">Delete account</h3>
+            <p class="muted">This deletes your account and everything tied to it: your journal, starred resources, goals, contacts, appointments, documents, and chat history. This cannot be undone.</p>
+            <div class="row"><div class="auto"><button class="btn danger" id="deleteAccountBtn" type="button">Delete account</button></div></div>
+          </div>
         </section>
 
 
@@ -1059,6 +1066,13 @@
       <p class="muted" id="starDlgSource"></p>
       <div class="star-body" id="starDlgBody"></div>
       <div class="dlg-actions"><button class="dlg-go" type="button" id="starDlgClose">Close</button></div>
+    </dialog>
+
+    <dialog id="deleteAccountDlg" aria-labelledby="deleteAccountTitle">
+      <h2 id="deleteAccountTitle">Delete your account?</h2>
+      <p class="muted">This deletes your account and everything tied to it: your journal, starred resources, goals, contacts, appointments, documents, and chat history. This cannot be undone.</p>
+      <p class="form-note" id="deleteAccountError" role="status"></p>
+      <div class="dlg-actions"><button class="dlg-cancel" type="button" id="deleteAccountCancel">Cancel</button><button class="dlg-danger" type="button" id="deleteAccountConfirm">Delete account</button></div>
     </dialog>
 
     <script>
@@ -2015,7 +2029,7 @@
           idleTimer = setTimeout(function(){ doLogout(true); }, IDLE_LOGOUT_MS);
         }
         function noteActivity(){ if(signedIn) armIdleLogout(); }
-        function syncLogoutBtn(){ var b=document.getElementById('logoutBtn'); if(b) b.hidden = !signedIn; }
+        function syncLogoutBtn(){ var b=document.getElementById('logoutBtn'); if(b) b.hidden = !signedIn; var d=document.getElementById('deleteAccountCard'); if(d) d.hidden = !signedIn; }
         function doLogout(idle){
           clearIdleLogout();
           closeDrawer();
@@ -2256,6 +2270,30 @@
           apiPost('/api/profile', body).then(function(r){
             if(r.reached && r.ok){ if(note) note.textContent='Saved.'; pendingPhoto=undefined; loadProfile(); }
             else if(note) note.textContent='Could not save it — please try again.';
+          });
+        });
+
+        /* ===== Delete account ===== */
+        var deleteDlg=document.getElementById('deleteAccountDlg');
+        var deleteConfirm=document.getElementById('deleteAccountConfirm');
+        var deleteError=document.getElementById('deleteAccountError');
+        document.getElementById('deleteAccountBtn').addEventListener('click', function(){
+          if(deleteError) deleteError.textContent='';
+          if(deleteDlg && deleteDlg.showModal) deleteDlg.showModal();
+        });
+        document.getElementById('deleteAccountCancel').addEventListener('click', function(){ if(deleteDlg) deleteDlg.close(); });
+        deleteConfirm.addEventListener('click', function(){
+          deleteConfirm.disabled=true;
+          if(deleteError) deleteError.textContent='';
+          fetch(API_BASE+'/api/account', {method:'DELETE', credentials:'include'}).then(function(r){
+            if(!r.ok) throw new Error('delete failed');
+            if(deleteDlg) deleteDlg.close();
+            doLogout(false);
+            var ln=document.getElementById('landingNote');
+            if(ln){ ln.textContent='Your account was deleted.'; ln.hidden=false; }
+          }).catch(function(){
+            if(deleteError) deleteError.textContent='Could not delete your account — please try again.';
+            deleteConfirm.disabled=false;
           });
         });
 

@@ -32,7 +32,7 @@ import {
 } from './menu.mjs';
 import { writeJournalEntry, MEDIA_KINDS, MAX_MEDIA_BYTES, mediaBytes } from './journals.mjs';
 
-const RESOURCES = new Set(['stars', 'goals', 'contacts', 'appointments', 'journal', 'profile']);
+const RESOURCES = new Set(['stars', 'goals', 'contacts', 'appointments', 'journal', 'profile', 'account']);
 
 function ok(status, json) {
   return { handled: true, status, json };
@@ -373,6 +373,33 @@ export async function handleMenuApi({ sql, session, method, pathname, body }) {
             voice: p.voice ?? null, profilePhoto: p.profile_photo ?? null,
           },
         });
+      }
+      return ok(405, { error: 'method not allowed' });
+    }
+
+    // --- Delete account ----------------------------------------------------
+    // The caller deletes their own account and everything tied to it.
+    // Child rows are deleted explicitly first; the users row goes last.
+    // Peer advice is anonymous (no user_id) and sms_conversations is
+    // phone-keyed, so neither has anything to delete here.
+    if (resource === 'account') {
+      if (!id && m === 'DELETE') {
+        await sql`DELETE FROM sessions WHERE user_id = ${userId}`;
+        await sql`DELETE FROM journal_entries WHERE user_id = ${userId}`;
+        await sql`DELETE FROM starred_resources WHERE user_id = ${userId}`;
+        await sql`DELETE FROM user_files WHERE user_id = ${userId}`;
+        await sql`DELETE FROM web_chat_history WHERE user_id = ${userId}`;
+        await sql`DELETE FROM web_chat_threads WHERE user_id = ${userId}`;
+        await sql`DELETE FROM contacts WHERE user_id = ${userId}`;
+        await sql`DELETE FROM appointments WHERE user_id = ${userId}`;
+        await sql`DELETE FROM goal_progress WHERE goal_id IN (SELECT id FROM goals WHERE user_id = ${userId})`;
+        await sql`DELETE FROM goals WHERE user_id = ${userId}`;
+        await sql`DELETE FROM media_jobs WHERE user_id = ${userId}`;
+        await sql`DELETE FROM media_usage WHERE user_id = ${userId}`;
+        await sql`DELETE FROM sms_history WHERE user_id = ${userId}`;
+        const gone = await sql`DELETE FROM users WHERE id = ${userId} RETURNING id`;
+        if (!gone[0]) return notFound();
+        return ok(200, { ok: true });
       }
       return ok(405, { error: 'method not allowed' });
     }

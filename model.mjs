@@ -160,6 +160,11 @@ export function getFallbackModel(envOverrides, opts = {}) {
     // reply came back empty, which the app turns into "Sorry, I couldn't
     // get an answer." Same fix the decider got at 700 -> 8000.
     maxTokens: opts.maxTokens ?? 8000,
+    // Rose 2026-12-07: no reasoning parameter. OpenRouter's docs say the
+    // free router (openrouter/free) does not support the reasoning field,
+    // so sending reasoning low to it is the mistake in the call. The
+    // decider already sends none and is fast.
+    reasoning: null,
   });
 }
 

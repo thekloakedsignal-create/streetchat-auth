@@ -94,12 +94,15 @@ function toOpenAIMessage(msg) {
   return { role, content };
 }
 
-export function createOpenRouterModel({ apiKey, model, temperature = 0.7, maxTokens = 2048 } = {}) {
+export function createOpenRouterModel({ apiKey, model, temperature = 0.7, maxTokens = 2048, reasoning = { effort: 'low' }, responseFormat = null } = {}) {
   if (!apiKey) throw new Error('Missing env var OPENROUTER_API_KEY — set it in .env.local. No OpenRouter call can be made without it.');
   const invoke = async (messages) => {
+    // A call that never answers must fail instead of hanging the turn
+    // forever: 60 seconds is far past what a decider or a reply needs.
     const res = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(60000),
       // Rose 2026-12-07: reasoning low, and NO max_tokens cap. The cap
       // was the thing starving the answer — the model burned the whole
       // 8000-token budget thinking and returned nothing, twice in three
@@ -108,7 +111,13 @@ export function createOpenRouterModel({ apiKey, model, temperature = 0.7, maxTok
         model,
         messages: (Array.isArray(messages) ? messages : []).map(toOpenAIMessage),
         temperature,
-        reasoning: { effort: 'low' },
+        // reasoning is omitted entirely when null: the decider is a
+        // JSON task, not a reasoning task, and making it think first
+        // only slows it down and can tangle the JSON output.
+        ...(reasoning ? { reasoning } : {}),
+        // responseFormat is only set by callers that need JSON back
+        // (the decider). The main model writes prose, so it never sets it.
+        ...(responseFormat ? { response_format: responseFormat } : {}),
       }),
     });
     if (!res.ok) {

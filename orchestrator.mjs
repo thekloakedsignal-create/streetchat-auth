@@ -50,6 +50,13 @@ export function getOrchestratorModel(envOverrides, opts = {}) {
     apiKey,
     model: env.ORCHESTRATOR_MODEL || ORCHESTRATOR_MODEL,
     temperature: 0,
+    // The decider is a JSON task, not a reasoning task: no reasoning
+    // parameter, so the model answers the JSON straight away instead of
+    // thinking first. And the call asks for JSON in the API itself
+    // (response_format), so the model returns a JSON object every time —
+    // the prompt alone was never enough to guarantee it.
+    reasoning: null,
+    responseFormat: { type: 'json_object' },
     // Ernie reasons at length before it writes the JSON answer (538+
     // reasoning tokens observed for one short message), so the cap has
     // to leave room for the thinking AND the answer. 700 starved it:
@@ -131,26 +138,35 @@ function asStringArray(v, max = 6) {
   return out.length ? out : null;
 }
 
-/** Parse the orchestrator's JSON, tolerating code fences. Falls back to a safe retrieve-everything decision. */
-export function parseOrchestratorJson(text, message) {
+/** Pull the JSON object out of the decider's reply, tolerating code
+ * fences. Returns the parsed object, or null when the reply has no
+ * usable JSON. */
+function extractDecisionJson(text) {
   const raw = String(text ?? '');
   const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1] : raw;
   const start = candidate.indexOf('{');
   const end = candidate.lastIndexOf('}');
-  if (start < 0 || end <= start) {
-    return { ...EMPTY_DECISION, search_query: String(message ?? '').slice(0, 200) || null };
-  }
-  let parsed;
+  if (start < 0 || end <= start) return null;
   try {
-    parsed = JSON.parse(candidate.slice(start, end + 1));
+    return JSON.parse(candidate.slice(start, end + 1));
   } catch {
-    return { ...EMPTY_DECISION, search_query: String(message ?? '').slice(0, 200) || null };
+    return null;
+  }
+}
+
+/** Parse the orchestrator's JSON. When the reply has no usable JSON,
+ * the decision is to search with the person's own words — a decider
+ * that cannot decide must never be read as "no search needed". */
+export function parseOrchestratorJson(text, message) {
+  const parsed = extractDecisionJson(text);
+  const fallbackQuery = String(message ?? '').slice(0, 200) || null;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ...EMPTY_DECISION, search_query: fallbackQuery };
   }
   const steps = Array.isArray(parsed.save_goal_steps)
     ? parsed.save_goal_steps.map((s) => String(s).trim()).filter(Boolean).slice(0, 5)
     : null;
-  const fallbackQuery = String(message ?? '').slice(0, 200) || null;
   return {
     needs_search: asBool(parsed.needs_search, false),
     search_query: asText(parsed.search_query) ?? fallbackQuery,
@@ -238,18 +254,27 @@ export async function decide({ message, history = [], facts = [], env = null, mo
   // decider asks come back in Spanish. English turns get nothing extra.
   const langLine = language === 'es' ? '\n\nThe person is using Spanish — write the questions in Spanish.' : '';
   const userContent = `${knownBlock}${turns ? `Recent conversation:\n${turns}\n\n` : ''}New message: ${String(message)}${langLine}`;
-  const res = await invokeWithRetries(
-    llm,
-    [
-      { role: 'system', content: todayLine() + '\n\n' + ORCHESTRATOR_SYSTEM_PROMPT },
-      { role: 'user', content: userContent },
-    ],
-    { maxAttempts: 2 },
-  );
-  const c = res.content;
-  const text = typeof c === 'string'
-    ? c
-    : Array.isArray(c) ? c.map((p) => (typeof p === 'string' ? p : p.text ?? '')).join('') : String(c ?? '');
+  const messages = [
+    { role: 'system', content: todayLine() + '\n\n' + ORCHESTRATOR_SYSTEM_PROMPT },
+    { role: 'user', content: userContent },
+  ];
+  // The decider runs every time. If the call fails, times out, or the
+  // model does not return usable JSON, it is asked once more. If it
+  // still cannot decide, parseOrchestratorJson returns the safe
+  // decision: search with the person's own words.
+  let text = null;
+  for (let attempt = 0; attempt < 2 && text === null; attempt++) {
+    try {
+      const res = await invokeWithRetries(llm, messages, { maxAttempts: 2 });
+      const c = res.content;
+      const candidate = typeof c === 'string'
+        ? c
+        : Array.isArray(c) ? c.map((p) => (typeof p === 'string' ? p : p.text ?? '')).join('') : String(c ?? '');
+      if (extractDecisionJson(candidate) !== null) text = candidate;
+    } catch {
+      // Call failed or timed out: try once more.
+    }
+  }
   return parseOrchestratorJson(text, message);
 }
 

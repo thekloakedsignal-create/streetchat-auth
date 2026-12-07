@@ -175,7 +175,7 @@ function answeredQuestions(history) {
   return { request: String(req.content ?? ''), historyBefore: history.slice(0, -2) };
 }
 
-async function gatherContext({ message, topK, category, userId, envObj, history = [], forceSkipRetrieval = false, language = 'en' }) {
+async function gatherContext({ message, topK, category, userId, envObj, history = [], forceSkipRetrieval = false, language = 'en', planning = false }) {
   if (forceSkipRetrieval) {
     const journals = await safeJournalContext({ userId, queryText: message, envObj });
     return { gate: { retrieve: false, reason: 'attachment-only' }, rag: null, journals, decision: null, profileFacts: [] };
@@ -198,7 +198,7 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
   const decideMessage = answered ? `Original request: ${answered.request}\nAnswers: ${String(message)}` : message;
   const decideHistory = answered ? answered.historyBefore : history;
   try {
-    decision = await decide({ message: decideMessage, history: decideHistory, facts: profileFacts, env: envObj, language });
+    decision = await decide({ message: decideMessage, history: decideHistory, facts: profileFacts, env: envObj, language, planning });
   } catch (e) {
     console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_failed', error: String(e?.message ?? e).slice(0, 200) }));
     decision = null;
@@ -402,7 +402,7 @@ function publicSources(chunks) {
  *   retrieval (plain conversation); gate carries the reason + scores;
  *   live carries the Tavily/re-fetch summary when retrieval ran.
  */
-export async function chat({ userId = null, message, history = [], topK = 8, category = null, env = null, attachments = [], language = 'en' } = {}) {
+export async function chat({ userId = null, message, history = [], topK = 8, category = null, env = null, attachments = [], language = 'en', planning = false } = {}) {
   // attachments: already-normalized by normalizeAttachments() (the
   // webhook does that); anything not in that shape is dropped here.
   const atts = (Array.isArray(attachments) ? attachments : []).filter(
@@ -436,7 +436,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
     user = await getUserById(sql, userId);
   }
 
-  const { gate, rag, journals, decision, profileFacts } = await gatherContext({ message: effectiveMessage, topK, category, userId, envObj, history, forceSkipRetrieval, language: lang });
+  const { gate, rag, journals, decision, profileFacts } = await gatherContext({ message: effectiveMessage, topK, category, userId, envObj, history, forceSkipRetrieval, language: lang, planning });
 
   // Orchestrator saves (backend only): memory, and anything the person
   // explicitly asked to save — a contact, an appointment, a goal.
@@ -501,6 +501,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
     notes.push(`The person wants to make a ${decision.creative_type}${decision.creative_prompt ? `: ${decision.creative_prompt}` : ''}. Tell them they can make it in Creative Studio from the menu.`);
   }
   if (decision?.inform) notes.push(decision.inform);
+  if (planning) notes.push('You are helping this person plan a goal. Walk through it with them, in this order: name the goal; break it into small steps; set a reasonable timeline for each step; add a reminder to each step. Search results are provided when the process needs real information, like how to get an ID or how the CES process works. Do not invent steps, timelines, or reminders the person did not agree to.');
   const orchestratorNote = notes.length ? notes.join(' ') : null;
 
   const messages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts, orchestratorNote, language: lang, profileFacts });

@@ -221,6 +221,7 @@
       .progress{height:10px; background:var(--surface2); border-radius:0; overflow:hidden; margin:10px 0 6px}
       .progress i{display:block; height:100%; background:var(--magenta); border-radius:0; transition:width .2s}
       .goal-meta{font-size:.86rem; color:var(--muted); display:flex; justify-content:space-between}
+      .goal-step{display:flex; gap:8px; align-items:flex-start; margin-top:8px}
       .overall{background:#000; color:#fff; border-radius:0; padding:16px; margin-top:14px; display:flex; gap:16px; align-items:center}
       .overall b{font-size:2rem; line-height:1}
       .overall p{color:#c9c9d1; font-size:.9rem; margin:4px 0 0}
@@ -899,6 +900,7 @@
               <div class="row"><div class="auto"><button class="btn" type="submit">Add goal</button></div></div>
             </form>
           </div>
+          <button class="btn" id="planGoalBtn" type="button">Plan a goal with StreetChat</button>
           <div id="goalList"></div>
           <div class="empty" id="goalEmpty">No goals yet.<br>Add your own — you can change or remove it any time.</div>
         </section>
@@ -1106,7 +1108,7 @@
            needsSmsTerms = this signed-in account has not yet seen the SMS
            Terms & Privacy Policy — the page shows them once per account,
            before chat opens. */
-        var signedIn=false, anonMode=false, needsSmsTerms=false, pendingQuestion=null;
+        var signedIn=false, anonMode=false, needsSmsTerms=false, pendingQuestion=null, planningGoal=false;
         function checkSession(){
           try{
             fetch(API_BASE+'/api/me', {credentials:'include'}).then(function(res){
@@ -1222,6 +1224,7 @@
           if(name==='documents'){ loadDocuments(); }
           if(name==='peer' && signedIn){ loadPeerModeration(); }
           if(name==='starred'){ loadStars(); }
+          if(name==='goals'){ loadGoals(); }
           if(name==='threads'){ loadThreads(); }
           if(name==='calendar'){ loadEvents(); }
           if(name==='profile'){ loadProfile(); }
@@ -1747,11 +1750,12 @@
           var history=chatHistory.slice(-20);
           chatHistory.push({role:'user', content:shown}); if(chatHistory.length>20) chatHistory=chatHistory.slice(-20);
           var pending=addTypingMsg();
-          var payload={message:q, history:history, language:currentLang}; if(currentThreadId) payload.threadId=currentThreadId; if(atts.length) payload.attachments=atts;
+          var payload={message:q, history:history, language:currentLang}; if(currentThreadId) payload.threadId=currentThreadId; if(atts.length) payload.attachments=atts; if(planningGoal) payload.planning=true;
           var path=anonMode ? '/api/chat-anon' : '/api/chat';
           function send(remaining){
             apiPost(path, payload).then(function(r){
               if(r.reached && r.ok && r.data && r.data.threadId) currentThreadId=r.data.threadId;
+              if(planningGoal && r.data && r.data.orchestrator && Array.isArray(r.data.orchestrator.saved) && r.data.orchestrator.saved.indexOf('goal')>=0) planningGoal=false;
               if(r.reached && r.ok && r.data && Array.isArray(r.data.questions) && r.data.questions.length){
                 // A questions block: the decider needs facts first. No
                 // model answer this turn — the block is the reply, and
@@ -2051,6 +2055,17 @@
             starredItems=(data && Array.isArray(data.stars)) ? data.stars : [];
             renderStars();
           }).catch(function(){ starredItems=[]; renderStars(); });
+        }
+        function fmtGoalDate(d){
+          if(!d) return '';
+          try { return new Date(d+'T12:00:00').toLocaleDateString('en-US', {month:'short', day:'numeric'}); } catch(e){ return d; }
+        }
+        function loadGoals(){
+          if(!signedIn){ goals=[]; renderGoals(); return; }
+          fetch(API_BASE+'/api/goals', {credentials:'include'}).then(function(res){ return res.json().catch(function(){ return null; }); }).then(function(data){
+            goals=(data && Array.isArray(data.goals)) ? data.goals.map(function(g){ return {id:g.id, title:g.title, steps:Array.isArray(g.steps)?g.steps.map(function(s){ return {text:s.text, done:!!s.done, targetDate:s.targetDate||null, remindAt:s.remindAt||null}; }):[]}; }) : [];
+            renderGoals();
+          }).catch(function(){ goals=[]; renderGoals(); });
         }
         function starSource(source){
           if(!signedIn) return;
@@ -2392,26 +2407,38 @@
           document.getElementById('goalEmpty').hidden=goals.length>0;
           var totalSteps=0, doneSteps=0;
           goals.forEach(function(g, idx){
-            totalSteps+=g.total; doneSteps+=g.done;
-            var pct=g.total?Math.round(g.done/g.total*100):0;
+            var steps=g.steps||[];
+            var done=steps.filter(function(s){ return s.done; }).length;
+            totalSteps+=steps.length; doneSteps+=done;
+            var pct=steps.length?Math.round(done/steps.length*100):0;
             var card=document.createElement('div'); card.className='goal';
             var top=document.createElement('div'); top.className='goal-top';
             var b=document.createElement('b'); b.textContent=g.title; top.appendChild(b);
-            var del=document.createElement('button'); del.type='button'; del.className='btn ghost small auto'; del.textContent='Remove'; del.addEventListener('click', function(){ goals.splice(idx,1); renderGoals(); }); top.appendChild(del);
+            var del=document.createElement('button'); del.type='button'; del.className='btn ghost small auto'; del.textContent='Remove'; del.addEventListener('click', function(){
+              if(!g.id){ goals.splice(idx,1); renderGoals(); return; }
+              fetch(API_BASE+'/api/goals/'+encodeURIComponent(g.id), {method:'DELETE', credentials:'include'}).then(function(){ loadGoals(); }).catch(function(){ loadGoals(); });
+            }); top.appendChild(del);
             var bar=document.createElement('div'); bar.className='progress'; var fill=document.createElement('i'); fill.style.width=pct+'%'; bar.appendChild(fill);
-            var meta=document.createElement('div'); meta.className='goal-meta'; meta.innerHTML='<span>'+g.done+' of '+g.total+' steps</span><span>'+pct+'%</span>';
-            var row=document.createElement('div'); row.className='row'; row.style.marginTop='10px';
-            var minus=document.createElement('button'); minus.type='button'; minus.className='btn ghost small'; minus.textContent='− Step back'; minus.addEventListener('click', function(){ if(g.done>0)g.done--; renderGoals(); });
-            var plus=document.createElement('button'); plus.type='button'; plus.className='btn small'; plus.textContent= pct===100 ? 'Done ✓' : '+ Step done'; plus.addEventListener('click', function(){ if(g.done<g.total)g.done++; renderGoals(); });
-            row.appendChild(minus); row.appendChild(plus);
-            card.appendChild(top); card.appendChild(bar); card.appendChild(meta); card.appendChild(row); list.appendChild(card);
+            var meta=document.createElement('div'); meta.className='goal-meta'; meta.innerHTML='<span>'+done+' of '+steps.length+' steps</span><span>'+pct+'%</span>';
+            card.appendChild(top); card.appendChild(bar); card.appendChild(meta);
+            steps.forEach(function(s){
+              var srow=document.createElement('label'); srow.className='goal-step';
+              var cb=document.createElement('input'); cb.type='checkbox'; cb.checked=!!s.done; cb.addEventListener('change', function(){
+                s.done=cb.checked;
+                if(g.id){ fetch(API_BASE+'/api/goals/'+encodeURIComponent(g.id), {method:'PATCH', credentials:'include', headers:{'Content-Type':'application/json'}, body:JSON.stringify({steps:g.steps})}).then(function(){ renderGoals(); }).catch(function(err){ console.error(err); renderGoals(); }); }
+                else { renderGoals(); }
+              });
+              var st=document.createElement('span'); st.textContent=s.text+(s.targetDate ? ' — by '+fmtGoalDate(s.targetDate) : '');
+              srow.appendChild(cb); srow.appendChild(st); card.appendChild(srow);
+            });
+            list.appendChild(card);
           });
           var overall= totalSteps?Math.round(doneSteps/totalSteps*100):0;
           document.getElementById('overallPct').textContent=overall+'%';
           document.getElementById('overallText').textContent= goals.length? (doneSteps+' of '+totalSteps+' steps done across '+goals.length+(goals.length===1?' goal.':' goals.')) : 'Add a goal to start tracking progress.';
-
         }
-        document.getElementById('goalForm').addEventListener('submit', function(e){ e.preventDefault(); var t=document.getElementById('goalTitle').value.trim(); if(!t)return; goals.unshift({title:t, total:3, done:0}); document.getElementById('goalTitle').value=''; renderGoals(); });
+        document.getElementById('goalForm').addEventListener('submit', function(e){ e.preventDefault(); var t=document.getElementById('goalTitle').value.trim(); if(!t)return; var newGoal={title:t, steps:[]}; goals.unshift(newGoal); document.getElementById('goalTitle').value=''; renderGoals(); if(signedIn){ apiPost('/api/goals', {title:t, kind:'short-term', steps:[]}).then(function(r){ if(r.ok && r.data && r.data.goal){ newGoal.id=r.data.goal.id; } else { console.error('goal save failed', r.status); } }).catch(function(err){ console.error(err); }); } });
+        document.getElementById('planGoalBtn').addEventListener('click', function(){ if(!signedIn){ showChoiceDialog(); return; } planningGoal=true; showView('chat'); ask('I want to plan a goal', null, false); });
         renderGoals();
 
         /* ===== Address Book ===== */

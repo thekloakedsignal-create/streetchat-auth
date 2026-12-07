@@ -86,7 +86,7 @@ Read the person's message and the recent conversation, then decide:
 6. save_contact (object or null): only when the person explicitly asked to save a contact, or said yes to saving one. { name, phone, role, notes } — phone may be null.
 7. save_appointment (object or null): only when the person explicitly asked to save an appointment, or said yes to saving one. { title, address, appt_at, notes } — appt_at must be a full date and time they gave, like "2026-12-02 10:00". If they give a relative date like "tomorrow", work it out from today's date, given at the top of this prompt. If they did not give a date and time, null.
 8. save_goal (object or null): only when the person set a goal in this message. { title, kind } — kind is short-term unless they say long-term. Do not invent a goal they did not set.
-9. save_goal_steps (array of strings or null): when save_goal is set, 2 to 5 short steps to reach that goal, in plain words. Null otherwise.
+9. save_goal_steps (array of objects or null): when save_goal is set, 2 to 5 short steps to reach that goal. Each step is an object { text, targetDate, remindAt } — text is the step in plain words, targetDate is the date they agreed to do it by, in "2026-12-20" format, remindAt is the date and time they asked to be reminded, like "2026-12-20 10:00". Omit targetDate and remindAt when no date or reminder was agreed. Null otherwise.
 10. creative_type (string or null): image, music, or video — when they ask to make one, or ask for help making or writing one (help with songwriting, writing lyrics, making music). Null otherwise.
 11. creative_prompt (string or null): what they want made, in their words. Null otherwise.
 12. suggest_plan (true/false): true only when the person seems ready to make a plan and has not already been offered one. Never push a plan.
@@ -98,6 +98,11 @@ Read the person's message and the recent conversation, then decide:
 
 Output ONLY a JSON object with exactly these keys, nothing else:
 {"needs_search": true, "search_query": "...", "memory": null, "learning": null, "tab": null, "tab_text": null, "save_contact": null, "save_appointment": null, "save_goal": null, "save_goal_steps": null, "creative_type": null, "creative_prompt": null, "suggest_plan": false, "needs_info": false, "questions": null, "inform": null, "app_menu": null}`;
+
+// Goal planning (Rose 2026-12-04): when the person tapped "Plan a goal
+// with StreetChat", the decider walks the plan turn by turn instead of
+// deciding as usual. Planning starts only on that tap — never pushed.
+const GOAL_PLANNING_PROMPT = `The person tapped "Plan a goal with StreetChat", so they are planning a goal with you right now. Walk through the plan with them, turn by turn, in this order: name the goal; break it into small steps; set a reasonable timeline for each step; add a reminder to each step. When the plan needs real information — how to get an ID, how the CES process works — set needs_search or needs_web so it is looked up. Do not invent steps, timelines, or reminders the person did not agree to. When the goal and its steps are settled, set save_goal and save_goal_steps with the steps they agreed to, each with its targetDate and remindAt where agreed.`;
 
 const EMPTY_DECISION = {
   needs_search: false,
@@ -165,7 +170,17 @@ export function parseOrchestratorJson(text, message) {
     return { ...EMPTY_DECISION, search_query: fallbackQuery };
   }
   const steps = Array.isArray(parsed.save_goal_steps)
-    ? parsed.save_goal_steps.map((s) => String(s).trim()).filter(Boolean).slice(0, 5)
+    ? parsed.save_goal_steps.map((s) => {
+        if (typeof s === 'string') return { text: s.trim(), targetDate: null, remindAt: null };
+        if (!s || typeof s !== 'object') return null;
+        const text = typeof s.text === 'string' ? s.text.trim() : '';
+        if (!text) return null;
+        return {
+          text,
+          targetDate: typeof s.targetDate === 'string' && s.targetDate ? s.targetDate : null,
+          remindAt: typeof s.remindAt === 'string' && s.remindAt ? s.remindAt : null,
+        };
+      }).filter(Boolean).slice(0, 5)
     : null;
   return {
     needs_search: asBool(parsed.needs_search, false),
@@ -233,7 +248,7 @@ export async function getProfileFacts({ userId = null, env = null } = {}) {
  * @returns {Promise<object>} the decision, with every key present.
  * @throws when the orchestrator model cannot be reached (the caller falls back to the gate).
  */
-export async function decide({ message, history = [], facts = [], env = null, model = null, language = 'en' } = {}) {
+export async function decide({ message, history = [], facts = [], env = null, model = null, language = 'en', planning = false } = {}) {
   if (!message || !String(message).trim()) throw new Error('decide: message is required.');
   const llm = model ?? getOrchestratorModel(env);
   const turns = (Array.isArray(history) ? history : []).slice(-6)
@@ -255,13 +270,13 @@ export async function decide({ message, history = [], facts = [], env = null, mo
   const langLine = language === 'es' ? '\n\nThe person is using Spanish — write the questions in Spanish.' : '';
   const userContent = `${knownBlock}${turns ? `Recent conversation:\n${turns}\n\n` : ''}New message: ${String(message)}${langLine}`;
   const messages = [
-    { role: 'system', content: todayLine() + '\n\n' + ORCHESTRATOR_SYSTEM_PROMPT },
+    { role: 'system', content: todayLine() + '\n\n' + ORCHESTRATOR_SYSTEM_PROMPT + (planning ? '\n\n' + GOAL_PLANNING_PROMPT : '') },
     { role: 'user', content: userContent },
   ];
   // The decider runs every time. If the call fails, times out, or the
   // model does not return usable JSON, it is asked once more. If it
-  // still cannot decide, parseOrchestratorJson returns the safe
-  // decision: search with the person's own words.
+  // still cannot decide, parseOrchestratorJson returns the empty
+  // decision (no search).
   let text = null;
   for (let attempt = 0; attempt < 2 && text === null; attempt++) {
     try {
@@ -350,12 +365,9 @@ export async function runSaves({ sql, userId = null, decision, env = null } = {}
   if (decision.save_goal?.title) {
     try {
       const kind = decision.save_goal.kind === 'long-term' ? 'long-term' : 'short-term';
-      const goal = await addGoal(sql, userId, { title: decision.save_goal.title, kind });
-      saved.push('goal');
       const steps = Array.isArray(decision.save_goal_steps) ? decision.save_goal_steps : [];
-      for (const step of steps) {
-        try { await addProgress(sql, userId, goal.id, `Step: ${step}`); } catch { /* one bad step loses nothing */ }
-      }
+      const goal = await addGoal(sql, userId, { title: decision.save_goal.title, kind, steps });
+      saved.push('goal');
       if (steps.length) saved.push('goal-steps');
     } catch (e) {
       console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_goal_failed', error: String(e?.message ?? e).slice(0, 200) }));

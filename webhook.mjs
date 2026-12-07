@@ -510,7 +510,7 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
         if (askedThreadId) thread = await getThread(sql, session.userId, askedThreadId);
         if (!thread) thread = await createThread(sql, session.userId, message);
         const threadId = thread.id;
-        const out = await chatFn({ userId: session.userId, message, history, attachments, language });
+        const out = await chatFn({ userId: session.userId, message, history, attachments, language, planning: body.planning === true });
         const reply = out.reply;
         // Journal in the background: the reply is already in hand, and a
         // journaling failure must never fail the chat response. A questions

@@ -19,6 +19,27 @@ function cleanText(v) {
   return s ? s : null;
 }
 
+function cleanSteps(v) {
+  if (!Array.isArray(v)) throw new Error('steps must be an array.');
+  return v
+    .map((s) => {
+      if (typeof s === 'string') return { text: s.trim(), done: false, targetDate: null, remindAt: null, reminderSentAt: null };
+      if (!s || typeof s !== 'object') return null;
+      const text = typeof s.text === 'string' ? s.text.trim() : '';
+      if (!text) return null;
+      return {
+        text,
+        done: !!s.done,
+        targetDate: typeof s.targetDate === 'string' && s.targetDate ? s.targetDate : null,
+        remindAt: typeof s.remindAt === 'string' && s.remindAt ? s.remindAt : null,
+        // Preserve an already-sent marker so a later edit (e.g. ticking a
+        // checkbox) never re-arms a reminder that already went out.
+        reminderSentAt: typeof s.reminderSentAt === 'string' && s.reminderSentAt ? s.reminderSentAt : null,
+      };
+    })
+    .filter(Boolean);
+}
+
 function parseDate(v, field) {
   if (v === undefined || v === null || v === '') return null;
   const d = new Date(v);
@@ -43,6 +64,7 @@ function goalOut(r) {
     userId: r.user_id,
     title: r.title,
     kind: r.kind,
+    steps: Array.isArray(r.steps) ? r.steps : [],
     targetDate: r.target_date,
     status: r.status,
     createdAt: r.created_at,
@@ -159,25 +181,26 @@ export async function getStarDetail(sql, userId, starId) {
 export async function listGoals(sql, userId) {
   requireUserId(userId);
   const rows = await sql`
-    SELECT id, user_id, title, kind, target_date, status, created_at, updated_at
+    SELECT id, user_id, title, kind, target_date, status, steps, created_at, updated_at
     FROM goals WHERE user_id = ${userId}
     ORDER BY created_at DESC`;
   return rows.map(goalOut);
 }
 
-export async function addGoal(sql, userId, { title, kind, targetDate = null } = {}) {
+export async function addGoal(sql, userId, { title, kind, targetDate = null, steps = [] } = {}) {
   requireUserId(userId);
   const cleanTitle = cleanText(title);
   if (!cleanTitle) throw new Error('addGoal: title is required.');
   if (!GOAL_KINDS.includes(kind)) throw new Error(`addGoal: kind must be one of ${GOAL_KINDS.join(', ')}.`);
+  const clean = cleanSteps(steps);
   const rows = await sql`
-    INSERT INTO goals (user_id, title, kind, target_date)
-    VALUES (${userId}, ${cleanTitle}, ${kind}, ${targetDate || null})
-    RETURNING id, user_id, title, kind, target_date, status, created_at, updated_at`;
+    INSERT INTO goals (user_id, title, kind, target_date, steps)
+    VALUES (${userId}, ${cleanTitle}, ${kind}, ${targetDate || null}, ${JSON.stringify(clean)}::jsonb)
+    RETURNING id, user_id, title, kind, target_date, status, steps, created_at, updated_at`;
   return goalOut(rows[0]);
 }
 
-export async function updateGoal(sql, userId, goalId, { status, title, targetDate } = {}) {
+export async function updateGoal(sql, userId, goalId, { status, title, targetDate, steps } = {}) {
   requireUserId(userId);
   if (!goalId) return null;
   if (status !== undefined && !GOAL_STATUSES.includes(status)) {
@@ -190,20 +213,30 @@ export async function updateGoal(sql, userId, goalId, { status, title, targetDat
   if (status !== undefined) { sets.push(`status = $${i++}`); params.push(status); }
   if (title !== undefined) { sets.push(`title = $${i++}`); params.push(cleanText(title)); }
   if (targetDate !== undefined) { sets.push(`target_date = $${i++}`); params.push(targetDate || null); }
+  if (steps !== undefined) { sets.push(`steps = $${i++}::jsonb`); params.push(JSON.stringify(cleanSteps(steps))); }
   if (!sets.length) {
     // Nothing to change: return the goal if it is theirs, else null.
     const rows = await sql`
-      SELECT id, user_id, title, kind, target_date, status, created_at, updated_at
+      SELECT id, user_id, title, kind, target_date, status, steps, created_at, updated_at
       FROM goals WHERE id = ${goalId} AND user_id = ${userId}`;
     return rows[0] ? goalOut(rows[0]) : null;
   }
   const rows = await sql.query(
     `UPDATE goals SET ${sets.join(', ')}, updated_at = now()
      WHERE id = $1 AND user_id = $2
-     RETURNING id, user_id, title, kind, target_date, status, created_at, updated_at`,
+     RETURNING id, user_id, title, kind, target_date, status, steps, created_at, updated_at`,
     params,
   );
   return rows[0] ? goalOut(rows[0]) : null;
+}
+
+export async function removeGoal(sql, userId, goalId) {
+  requireUserId(userId);
+  if (!goalId) return false;
+  const rows = await sql`
+    DELETE FROM goals WHERE id = ${goalId} AND user_id = ${userId}
+    RETURNING id`;
+  return rows.length > 0;
 }
 
 export async function addProgress(sql, userId, goalId, note) {

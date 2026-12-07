@@ -21,6 +21,7 @@ import {
   listGoals,
   addGoal,
   updateGoal,
+  removeGoal,
   addProgress,
   listProgress,
   listContacts,
@@ -124,10 +125,12 @@ export async function handleMenuApi({ sql, session, method, pathname, body }) {
         if (b.targetDate !== undefined && b.targetDate !== null && !validDate(b.targetDate)) {
           return badRequest('targetDate is not a valid date');
         }
+        if (b.steps !== undefined && !Array.isArray(b.steps)) return badRequest('steps must be an array');
         const goal = await addGoal(sql, userId, {
           title: b.title,
           kind: b.kind,
           targetDate: b.targetDate ?? null,
+          steps: b.steps ?? [],
         });
         return ok(201, { goal });
       }
@@ -141,12 +144,18 @@ export async function handleMenuApi({ sql, session, method, pathname, body }) {
         if (b.targetDate !== undefined && b.targetDate !== null && !validDate(b.targetDate)) {
           return badRequest('targetDate is not a valid date');
         }
+        if (b.steps !== undefined && !Array.isArray(b.steps)) return badRequest('steps must be an array');
         const goal = await updateGoal(sql, userId, id, {
           status: b.status,
           title: b.title,
           targetDate: b.targetDate,
+          steps: b.steps,
         });
         return goal ? ok(200, { goal }) : notFound();
+      }
+      if (id && !sub && m === 'DELETE') {
+        const removed = await removeGoal(sql, userId, id);
+        return removed ? ok(200, { ok: true }) : notFound();
       }
       if (id && sub === 'progress' && m === 'POST') {
         const b = bodyObject(body);

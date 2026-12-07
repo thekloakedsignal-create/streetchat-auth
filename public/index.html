@@ -1319,7 +1319,7 @@
            what comes back: HeyGen answers 44.1 kHz mono PCM, the Fish
            Audio fallback answers mp3. There is no phone fallback voice:
            if the server voice fails, it tries the server once more. */
-        var ttsCtx=null, ttsSource=null, ttsEl=null, ttsToken=0;
+        var ttsCtx=null, ttsSource=null, ttsEl=null, ttsToken=0, ttsQueue=[], ttsPlaying=false;
         /* Stop a reply being read out. The server audio (HeyGen / Fish)
            is stopped directly. The phone's built-in speech system is
            left alone here: on iPhone, cancelling it right before
@@ -1328,10 +1328,11 @@
            this before recognition. */
         function stopSpokenAudio(){
           ttsToken++;
+          ttsQueue=[]; ttsPlaying=false;
           if(ttsSource){ try{ ttsSource.stop(); }catch(e){} ttsSource=null; }
           if(ttsEl){ try{ ttsEl.pause(); }catch(e){} ttsEl=null; }
         }
-        function playPcm(buf){
+        function playPcm(buf, onended){
           var AC=window.AudioContext||window.webkitAudioContext; if(!AC) return Promise.resolve(false);
           if(!ttsCtx){ try{ ttsCtx=new AC(); }catch(e){ return Promise.resolve(false); } }
           var run=function(){
@@ -1340,7 +1341,7 @@
               var ab=ttsCtx.createBuffer(1, n, 44100), ch=ab.getChannelData(0);
               for(var i=0;i<n;i++){ ch[i]=view.getInt16(i*2, true)/32768; }
               var src=ttsCtx.createBufferSource(); src.buffer=ab; src.connect(ttsCtx.destination);
-              ttsSource=src; src.onended=function(){ if(ttsSource===src) ttsSource=null; };
+              ttsSource=src; src.onended=function(){ if(ttsSource===src) ttsSource=null; if(onended) onended(); };
               src.start(); return true;
             }catch(e){ return false; }
           };
@@ -1352,6 +1353,52 @@
             try{ ttsCtx.resume().then(function(){ done(ttsCtx.state==='running' ? run() : false); }).catch(function(){ done(false); }); }catch(e){ done(false); }
           });
         }
+        /* Split a reply into spoken sentences. Abbreviations that show
+           up in addresses and times (St., Ave., P.M.) are protected so
+           they do not split, and a list number on its own ("2.") is
+           kept with the sentence after it. A very long piece is cut
+           at a space near 800 characters so no single request is huge. */
+        function splitSentences(text){
+          var s=String(text||'');
+          var protect=[['St.','St§'],['Ave.','Ave§'],['Blvd.','Blvd§'],['Dr.','Dr§'],['P.M.','PM§'],['A.M.','AM§'],['U.S.','US§'],['No.','No§']];
+          protect.forEach(function(p){ s=s.split(p[0]).join(p[1]); });
+          var marked=s.replace(/([.!?]+)(\s+)(?=[A-Z0-9"“])/g,'$1\n');
+          var parts=marked.split(/\n+/).map(function(x){ return x.trim(); }).filter(Boolean);
+          parts=parts.map(function(p){ protect.forEach(function(pr){ p=p.split(pr[1]).join(pr[0]); }); return p; });
+          var merged=[];
+          for(var i=0;i<parts.length;i++){
+            if(/^\d+\.$/.test(parts[i]) && i+1<parts.length){ parts[i+1]=parts[i]+' '+parts[i+1]; continue; }
+            merged.push(parts[i]);
+          }
+          var out=[];
+          merged.forEach(function(p){
+            while(p.length>800){
+              var cut=p.lastIndexOf(' ',800);
+              if(cut<200) cut=800;
+              out.push(p.slice(0,cut).trim());
+              p=p.slice(cut).trim();
+            }
+            if(p) out.push(p);
+          });
+          return out;
+        }
+        /* Play the queued audio pieces back to back, in order. Called
+           whenever a new piece arrives and whenever one finishes. */
+        function playNextTts(token){
+          if(token!==ttsToken) return;
+          if(ttsPlaying) return;
+          var next=ttsQueue.shift();
+          if(!next) return;
+          ttsPlaying=true;
+          if(next.ct.indexOf('pcm')>=0 || next.ct.indexOf('octet-stream')>=0){
+            playPcm(next.buf, function(){ ttsPlaying=false; if(token===ttsToken) playNextTts(token); }).then(function(ok){ if(!ok){ ttsPlaying=false; if(token===ttsToken) playNextTts(token); } });
+            return;
+          }
+          var url=URL.createObjectURL(new Blob([next.buf], { type:next.ct||'audio/mpeg' }));
+          var a=new Audio(url); ttsEl=a;
+          a.onended=function(){ if(ttsEl===a) ttsEl=null; try{ URL.revokeObjectURL(url); }catch(e){} ttsPlaying=false; if(token===ttsToken) playNextTts(token); };
+          var p=a.play(); if(p && p.catch) p.catch(function(){ ttsPlaying=false; if(token===ttsToken) playNextTts(token); });
+        }
         function speakText(text){
           if(!text) return;
           // Spoken replies should sound like speech, not markup: strip
@@ -1359,11 +1406,23 @@
           text=String(text).replace(/\*\*([^*]+)\*\*/g,'$1').replace(/(^|[^*\w])\*([^*]+)\*/g,'$1$2').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/https?:\/\/\S+/g,'');
           stopSpokenAudio();
           var token=ttsToken;
-          function attempt(n){
+          // Sentence by sentence: the first sentence speaks as soon as
+          // its audio arrives, while the rest are still being made.
+          // One request at a time, in order, so the server is never hit
+          // with a whole reply's worth of calls at once.
+          var sentences=splitSentences(text);
+          if(!sentences.length) return;
+          var i=0;
+          function fetchNext(){
+            if(token!==ttsToken) return;
+            if(i>=sentences.length) return;
+            fetchSentence(sentences[i++], 0);
+          }
+          function fetchSentence(sentence, n){
             var ctrl=null, timer=null;
             try{
               if(window.AbortController){ ctrl=new AbortController(); timer=window.setTimeout(function(){ try{ ctrl.abort(); }catch(e){} }, API_TIMEOUT_MS); }
-              fetch(API_BASE+'/api/tts', { method:'POST', headers:{'Content-Type':'application/json'}, credentials:'include', body:JSON.stringify({ text:text, voice:(currentVoice==='1'?'voice1':'voice2'), language:(currentLang==='es'?'es':'en') }), signal:(ctrl?ctrl.signal:undefined) })
+              fetch(API_BASE+'/api/tts', { method:'POST', headers:{'Content-Type':'application/json'}, credentials:'include', body:JSON.stringify({ text:sentence, voice:(currentVoice==='1'?'voice1':'voice2'), language:(currentLang==='es'?'es':'en') }), signal:(ctrl?ctrl.signal:undefined) })
                 .then(function(res){
                   if(timer) window.clearTimeout(timer);
                   var ct=(res.headers.get('Content-Type')||'').toLowerCase();
@@ -1372,16 +1431,14 @@
                 })
                 .then(function(r){
                   if(token!==ttsToken) return;
-                  if(r.ct.indexOf('pcm')>=0 || r.ct.indexOf('octet-stream')>=0){ playPcm(r.buf).then(function(ok){ if(!ok && n<1) attempt(n+1); }); return; }
-                  var url=URL.createObjectURL(new Blob([r.buf], { type:r.ct||'audio/mpeg' }));
-                  var a=new Audio(url); ttsEl=a;
-                  a.onended=function(){ if(ttsEl===a) ttsEl=null; try{ URL.revokeObjectURL(url); }catch(e){} };
-                  var p=a.play(); if(p && p.catch) p.catch(function(){ if(token===ttsToken && n<1) attempt(n+1); });
+                  ttsQueue.push(r);
+                  playNextTts(token);
+                  fetchNext();
                 })
-                .catch(function(){ if(timer) window.clearTimeout(timer); if(token===ttsToken && n<1) attempt(n+1); });
-            }catch(e){ if(token===ttsToken && n<1) attempt(n+1); }
+                .catch(function(){ if(timer) window.clearTimeout(timer); if(token!==ttsToken) return; if(n<1) fetchSentence(sentence, n+1); else fetchNext(); });
+            }catch(e){ if(token!==ttsToken) return; if(n<1) fetchSentence(sentence, n+1); else fetchNext(); }
           }
-          attempt(0);
+          fetchNext();
         }
         function applyLang(){
           var d=STR[currentLang]; root.setAttribute('lang', currentLang);

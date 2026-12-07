@@ -1116,7 +1116,7 @@
                 signedIn=true;
                 needsSmsTerms = data.user.smsTermsAccepted === false;
                 armIdleLogout(); syncLogoutBtn();
-                loadProfile();
+                loadProfile(); loadStars();
               }
             }).catch(function(){});
           }catch(e){}
@@ -1641,7 +1641,37 @@
         var DOTS_HTML='<span class="typing-dots" aria-label="Working"><i></i><i></i><i></i></span>';
         function addTypingMsg(){ var d=document.createElement('div'); d.className='msg bot'; d.innerHTML=DOTS_HTML; chatLog.appendChild(d); d.scrollIntoView({block:'nearest'}); return d; }
         function showDots(el){ if(el) el.innerHTML=DOTS_HTML; }
-        function finishBotMsg(d, text, sources){ d.innerHTML=renderMd(text); if(signedIn && Array.isArray(sources) && sources.length){ var src=document.createElement('div'); src.className='src-list'; sources.slice(0,4).forEach(function(sc){ var row=document.createElement('div'); row.className='src-row'; var t=document.createElement('span'); t.textContent=sc.title||'Source'; row.appendChild(t); var st=document.createElement('button'); st.type='button'; st.className='star-btn'; st.textContent='☆'; st.setAttribute('aria-label','Star this resource'); st.addEventListener('click', function(){ starSource(sc); st.textContent='★'; st.disabled=true; }); row.appendChild(st); src.appendChild(row); }); d.appendChild(src); } d.scrollIntoView({block:'nearest'}); }
+        function finishBotMsg(d, text, sources){
+          d.innerHTML=renderMd(text);
+          if(signedIn && Array.isArray(sources) && sources.length){
+            // Suggested stars only — the reply text above is untouched.
+            // One row per resource: the same document can come back as
+            // several chunks, so dedupe by document (else chunk, else
+            // title+URL), and never suggest a resource the person
+            // already starred. Four is a cap, not a target: two real
+            // resources show as two, never doubled up to fill four.
+            var seen={};
+            var list=sources.filter(function(sc){
+              var key=sc.documentId!=null ? 'd:'+sc.documentId : sc.chunkId!=null ? 'c:'+sc.chunkId : 't:'+(sc.title||'')+'|'+(sc.sourceUrl||'');
+              if(seen[key]) return false; seen[key]=true;
+              var starred=starredItems.some(function(s){ return (sc.documentId!=null && s.documentId===sc.documentId) || (sc.chunkId!=null && s.chunkId===sc.chunkId); });
+              return !starred;
+            }).slice(0,4);
+            if(list.length){
+              var src=document.createElement('div'); src.className='src-list';
+              list.forEach(function(sc){
+                var row=document.createElement('div'); row.className='src-row';
+                var t=document.createElement('span'); t.textContent=sc.title||'Source'; row.appendChild(t);
+                var st=document.createElement('button'); st.type='button'; st.className='star-btn'; st.textContent='\u2606';
+                st.setAttribute('aria-label','Star this resource');
+                st.addEventListener('click', function(){ starSource(sc); st.textContent='\u2605'; st.disabled=true; });
+                row.appendChild(st); src.appendChild(row);
+              });
+              d.appendChild(src);
+            }
+          }
+          d.scrollIntoView({block:'nearest'});
+        }
         var chatHistory=[];
         /* The thread the current chat window belongs to (null = a fresh
            chat — the first message starts a new thread, named from it).
@@ -1840,7 +1870,7 @@
             dlg.close();
             var welcome=currentLang==='es' ? ('Hola, '+displayName.split(' ')[0]+". Ya entraste — toca Menú para tus recursos guardados, Estudio Creativo, diario, metas, libreta de direcciones y calendario. ¿Qué necesitas?") : ('Welcome, '+displayName.split(' ')[0]+". You're in — tap Menu for your starred resources, Creative Studio, journal, goals, address book and calendar. What do you need?");
             var qAfterLogin=pendingQuestion; pendingQuestion=null;
-            function enterAfterLogin(){ clearLocalUserState(); armIdleLogout(); syncLogoutBtn(); goInside(); showView('chat'); addGreeting(welcome); if(qAfterLogin) ask(qAfterLogin); }
+            function enterAfterLogin(){ clearLocalUserState(); armIdleLogout(); syncLogoutBtn(); loadStars(); goInside(); showView('chat'); addGreeting(welcome); if(qAfterLogin) ask(qAfterLogin); }
             if(needsSmsTerms){ showSmsTermsGate(enterAfterLogin); } else { enterAfterLogin(); }
           });
         });
@@ -1920,7 +1950,7 @@
             signedIn=true; anonMode=false; needsSmsTerms=false;
             createView.hidden=true;
             clearLocalUserState();
-            armIdleLogout(); syncLogoutBtn();
+            armIdleLogout(); syncLogoutBtn(); loadStars();
             goInside(); showView('chat');
             addGreeting(NEW_ACCOUNT_WELCOME);
             var qAfterCreate=pendingQuestion; pendingQuestion=null; if(qAfterCreate) ask(qAfterCreate);

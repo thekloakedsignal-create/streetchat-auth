@@ -100,11 +100,15 @@ export function createOpenRouterModel({ apiKey, model, temperature = 0.7, maxTok
     const res = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      // Rose 2026-12-07: reasoning low, and NO max_tokens cap. The cap
+      // was the thing starving the answer — the model burned the whole
+      // 8000-token budget thinking and returned nothing, twice in three
+      // test calls. maxTokens is still accepted above and ignored here.
       body: JSON.stringify({
         model,
         messages: (Array.isArray(messages) ? messages : []).map(toOpenAIMessage),
         temperature,
-        max_tokens: maxTokens,
+        reasoning: { effort: 'low' },
       }),
     });
     if (!res.ok) {

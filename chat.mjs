@@ -5,14 +5,13 @@
 //
 // The flow:
 //   0. Orchestrator (orchestrator.mjs, Ernie 5.5 free): reads the message
-//      and decides — database search, and exactly what the embedding
-//      model should pull; web search, only when the database is probably
-//      not enough; memory to write; what belongs in a tab. It replaces
-//      the old gate (gate.mjs is kept only as a fallback when Ernie
-//      cannot be reached). Plain conversation skips retrieval entirely.
+//      and decides one thing — database search or not — and exactly what
+//      the embedding model should pull; memory to write; what belongs in
+//      a tab. There is no second decider. Plain conversation skips
+//      retrieval entirely.
 //   1. Resolve the user (display name) from auth.mjs when a userId is given.
 //   2. RAG retrieval (rag.mjs) + live web (live.mjs, Tavily, only when
-//      the orchestrator said the database is probably not enough):
+//      the database is not enough):
 //      the tiny EMBEDDING model (qwen3-embedding-0-6b, 0.6B, via the Neon
 //      AI Gateway) turns the orchestrator's search query into numbers;
 //      vector search over the database applies the metadata tag filters
@@ -22,8 +21,8 @@
 //      generation is the model's job.
 //   3. Journal context (journals.mjs): the personal journal for this user
 //      and the general journal, both by embedding similarity + recency.
-//      The gate's message embedding is reused, so the gateway is called
-//      once for the whole turn (twice when the gate skips retrieval and
+//      The search query embedding is reused, so the gateway is called
+//      once for the whole turn (twice when retrieval is skipped and
 //      journals embed the message themselves).
 //   4. Prompt (prompt.mjs): persona + journals + RAG chunks + live results
 //      + history. When retrieval was skipped, no RAG block at all.
@@ -40,7 +39,6 @@
 // A streaming variant (chatStream) yields reply chunks as they arrive.
 import { loadEnv } from './env.mjs';
 import { retrieveRagWithLive, tavilySearch } from './live.mjs';
-import { needsRetrieval } from './gate.mjs';
 import { decide, getProfileFacts, runSaves, tabInstruction, appMenuInstruction } from './orchestrator.mjs';
 import { buildChatPrompt } from './prompt.mjs';
 import { getJournalContext } from './journals.mjs';
@@ -97,8 +95,9 @@ export async function normalizeAttachments(raw) {
 // chatStream(). The orchestrator (Ernie, orchestrator.mjs) decides:
 // does this need the database, and exactly what should the embedding
 // model pull? Does it need the web? What belongs in a tab?
-// If the orchestrator cannot be reached, the old gate answers instead,
-// so a bad orchestrator call never drops a resource request.
+// If the orchestrator cannot be reached, the turn goes on and searches
+// with the raw message — there is no second decider, so a bad
+// orchestrator call never drops a resource request.
 // Returns { gate, rag, journals, decision } where rag is null when the
 // orchestrator said no retrieval (plain conversation — no RAG, no web).
 // The journal feeds the prompt build — it is an input, not a gate. If
@@ -179,17 +178,18 @@ function answeredQuestions(history) {
 async function gatherContext({ message, topK, category, userId, envObj, history = [], forceSkipRetrieval = false, language = 'en' }) {
   if (forceSkipRetrieval) {
     const journals = await safeJournalContext({ userId, queryText: message, envObj });
-    return { gate: { retrieve: false, reason: 'attachment-only' }, rag: null, journals, decision: null };
+    return { gate: { retrieve: false, reason: 'attachment-only' }, rag: null, journals, decision: null, profileFacts: [] };
   }
   // Known facts first: the person's PROFILE (city, age, pets, name) —
-  // the decider writes its search query from the prompt and the profile.
-  // Journal notes are NOT decider facts: they are for conversation and
-  // relational maintenance, and feed the main model's prompt instead
-  // (knownJournals, returned below). A profile failure just means no
-  // known facts, never a failed turn.
+  // the decider writes its search query from the prompt and the profile,
+  // and the profile also feeds the main model's reply, so the model
+  // knows who it is talking to. Journal notes are NOT decider facts:
+  // they are for conversation and relational maintenance, and feed the
+  // main model's prompt instead (knownJournals, returned below). A
+  // profile failure just means no known facts, never a failed turn.
   const knownJournals = await safeJournalContext({ userId, queryText: message, envObj });
   const profileFacts = await getProfileFacts({ userId, env: envObj });
-  // Orchestrator first. On any failure, fall back to the gate.
+  // Orchestrator first. On any failure, the turn goes on without it.
   let decision = null;
   // Step 1-4: if this message answers the decider's questions, hand
   // the decider the request with its answers, so it writes the search
@@ -204,30 +204,19 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
     decision = null;
   }
   if (!decision) {
-    // The gate decides when the orchestrator could not be reached. If
-    // the gate itself fails, the turn still goes on — search the
-    // database with the raw message and let the web fallback catch it.
-    let gate;
-    try {
-      gate = await needsRetrieval(message, { env: envObj });
-    } catch (e) {
-      console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'gate_failed', error: String(e?.message ?? e).slice(0, 200) }));
-      gate = { retrieve: false, reason: 'gate-failed', semantic: null, keyword: { matched: false, signals: [] }, queryEmbedding: null };
-    }
-    if (!gate.retrieve) {
-      // No search needed means no search at all — not the resource
-      // database, and not the journal either.
-      return { gate, rag: null, journals: EMPTY_JOURNALS, decision: null };
-    }
+    // The decider could not be reached. There is no second decider:
+    // the turn goes on and searches with the raw message, and the
+    // journal feeds the reply. Nothing goes bare because a fallback
+    // voted no.
+    const gate = { retrieve: true, reason: 'orchestrator-unreachable', semantic: null, keyword: { matched: false, signals: [] }, queryEmbedding: null };
     const rag = await safeRetrieve({
       query: message,
       topK,
       category,
-      queryEmbedding: gate.queryEmbedding ?? undefined,
       envObj,
     });
     const journals = await safeJournalContext({ userId, queryEmbedding: rag.queryEmbedding, envObj });
-    return { gate, rag, journals, decision: null };
+    return { gate, rag, journals, decision: null, profileFacts };
   }
   if (decision?.needs_info && Array.isArray(decision.questions) && decision.questions.length) {
     // A fact needed to find the right resource is missing: the questions
@@ -238,6 +227,7 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
       rag: null,
       journals: knownJournals,
       decision,
+      profileFacts,
     };
   }
   const gate = {
@@ -248,32 +238,34 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
     queryEmbedding: null,
   };
   if (!decision.needs_search) {
-    // No search needed means no search at all — not the resource
-    // database, and not the journal either. Straight to the model.
-    return { gate, rag: null, journals: EMPTY_JOURNALS, decision };
+    // No search needed means no search — the database stays shut.
+    // The journal still feeds the reply: it is conversation, not retrieval.
+    return { gate, rag: null, journals: knownJournals, decision, profileFacts };
   }
   // The orchestrator's search_query is exactly what the embedding
   // model pulls — not the whole message. The web leg runs only when
-  // the orchestrator said the database is probably not enough.
+  // the database is not enough; the retrieval decides that from its
+  // own results, not from a model call.
   const rag = await safeRetrieve({
     query: decision.search_query || message,
     topK,
     category,
     envObj,
-    live: decision.needs_web,
+    live: true,
   });
   const journals = await safeJournalContext({
     userId,
     queryEmbedding: rag.queryEmbedding,
     envObj,
   });
-  return { gate, rag, journals, decision };
+  return { gate, rag, journals, decision, profileFacts };
 }
 
-function promptFor({ journals, rag, history, message, gate, attachments = [], systemPrompt = undefined, orchestratorNote = null, language = 'en' }) {
+function promptFor({ journals, rag, history, message, gate, attachments = [], systemPrompt = undefined, orchestratorNote = null, language = 'en', profileFacts = [] }) {
   return buildChatPrompt({
     journalUser: journals.personal,
     journalGeneral: journals.general,
+    profileFacts,
     ragChunks: rag ? rag.chunks : [],
     history,
     message,
@@ -444,7 +436,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
     user = await getUserById(sql, userId);
   }
 
-  const { gate, rag, journals, decision } = await gatherContext({ message: effectiveMessage, topK, category, userId, envObj, history, forceSkipRetrieval, language: lang });
+  const { gate, rag, journals, decision, profileFacts } = await gatherContext({ message: effectiveMessage, topK, category, userId, envObj, history, forceSkipRetrieval, language: lang });
 
   // Orchestrator saves (backend only): memory, and anything the person
   // explicitly asked to save — a contact, an appointment, a goal.
@@ -476,7 +468,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
       orchestrator: decision ? {
         needsSearch: decision.needs_search,
         searchQuery: decision.search_query,
-        needsWeb: decision.needs_web,
+        needsWeb: false,
         needsInfo: true,
         tab: decision.tab,
         saved,
@@ -511,7 +503,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
   if (decision?.inform) notes.push(decision.inform);
   const orchestratorNote = notes.length ? notes.join(' ') : null;
 
-  const messages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts, orchestratorNote, language: lang });
+  const messages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts, orchestratorNote, language: lang, profileFacts });
 
   // TEMPORARY (Rose 2026-11-29): the primary model is Ernie while the
   // main model trains (see ROUTE_ALL_TO_ERNIE in model.mjs). Only after
@@ -531,7 +523,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
       // The fallback (Ernie) cannot read images either — sending it the
       // same messages would fail the same way. Answer from the words
       // instead, and say plainly the photo could not be read (below).
-      const textMessages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts.filter((a) => a.kind !== 'image'), orchestratorNote, language: lang });
+      const textMessages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts.filter((a) => a.kind !== 'image'), orchestratorNote, language: lang, profileFacts });
       res = await invokeWithRetries(getFallbackModel(envObj), textMessages, { maxAttempts: 2 });
       activeMessages = textMessages;
       usedFallback = true;
@@ -588,7 +580,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
     orchestrator: decision ? {
       needsSearch: decision.needs_search,
       searchQuery: decision.search_query,
-      needsWeb: decision.needs_web,
+      needsWeb: rag?.live?.searched ?? false,
       tab: decision.tab,
       saved,
     } : null,
@@ -621,10 +613,10 @@ export async function* chatStream({ userId = null, message, history = [], topK =
   // see ROUTE_ALL_TO_ERNIE in model.mjs.
   const model = getPrimaryModel(envObj);
 
-  const { gate, rag, journals, decision } = await gatherContext({ message, topK, category, userId, envObj, history, language: lang });
+  const { gate, rag, journals, decision, profileFacts } = await gatherContext({ message, topK, category, userId, envObj, history, language: lang });
 
   const streamNote = [decision ? tabInstruction(decision) : null, decision ? appMenuInstruction(decision) : null, decision?.inform].filter(Boolean).join(' ') || null;
-  const messages = promptFor({ journals, rag, history, message, gate, orchestratorNote: streamNote, language: lang });
+  const messages = promptFor({ journals, rag, history, message, gate, orchestratorNote: streamNote, language: lang, profileFacts });
 
   const stream = await model.stream(messages);
   for await (const chunk of stream) {

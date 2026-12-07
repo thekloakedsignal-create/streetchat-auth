@@ -68,6 +68,12 @@ function renderJournal(personal, general) {
   return `Journal:\n${lines.join('\n')}`;
 }
 
+function renderProfileFacts(facts) {
+  const list = (facts ?? []).map((f) => String(f ?? '').trim()).filter(Boolean);
+  if (!list.length) return null;
+  return `What we know about this person:\n${list.map((f) => `- ${f}`).join('\n')}`;
+}
+
 function renderLive(live) {
   if (!live?.searched || !live.results?.length) return null;
   const lines = live.results.map(
@@ -124,6 +130,7 @@ function renderRag(chunks) {
 export function buildChatPrompt({
   journalUser = [],
   journalGeneral = [],
+  profileFacts = [],
   ragChunks = [],
   history = [],
   message = null,
@@ -152,6 +159,7 @@ export function buildChatPrompt({
   // budget forces chunk-dropping; everything else stands.
   let chunks = [...(ragChunks ?? [])];
   const liveText = renderLive(live);
+  const profileText = renderProfileFacts(profileFacts);
   const journalText = renderJournal(journalUser, journalGeneral);
   // Attached files the person sent with this message. Text files (and
   // PDFs, already extracted to text) ride with the helper info — they
@@ -166,6 +174,7 @@ export function buildChatPrompt({
     const parts = [];
     if (rag) parts.push(rag);
     if (liveText) parts.push(liveText);
+    if (profileText) parts.push(profileText);
     if (journalText) parts.push(journalText);
     if (fileText) parts.push(fileText);
     let out = question;

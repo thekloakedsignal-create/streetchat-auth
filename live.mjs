@@ -241,20 +241,24 @@ export async function retrieveLive({ query, dbChunks = [], env = null, searchFn 
  * @param {object} opts - retrieveRag opts plus { live=true, searchFn, fetchFn }
  */
 export async function retrieveRagWithLive({ query, topK, threshold, category, queryEmbedding, env, streetContext, live = true, searchFn = null, fetchFn = fetch } = {}) {
-  const ragPromise = retrieveRag({ query, topK, threshold, category, queryEmbedding, env, streetContext });
+  // Database first, always. The web leg runs only when the database is
+  // not enough — judged by the database results themselves (sufficient
+  // means at least one chunk at a good similarity), never by a model
+  // call, so there is nothing to disagree about. When the database has
+  // enough, the turn is also faster: no web wait at all.
+  const rag = await retrieveRag({ query, topK, threshold, category, queryEmbedding, env, streetContext });
   if (!live) {
-    const rag = await ragPromise;
     return { ...rag, live: { source: 'none', searched: false, results: [], sourceChecks: [], note: 'Live leg disabled for this call.' } };
+  }
+  if (rag.sufficient) {
+    return { ...rag, live: { source: 'none', searched: false, results: [], sourceChecks: [], note: 'Database had enough.' } };
   }
   const envObj = getEnv(env);
   const search = searchFn ?? ((q) => tavilySearch(q, { env: envObj, fetchFn }));
-  // The Tavily search starts NOW, in parallel with the RAG embedding +
-  // vector search — the two legs run at the same time so the reply isn't
-  // slowed down by running them one after another. Only the re-fetch
-  // fallback needs the RAG results (for the source URLs), so it awaits
-  // the RAG promise — and only on the path where Tavily already failed.
-  const livePromise = search(query).then(
-    (results) => ({
+  let liveResult;
+  try {
+    const results = await search(query);
+    liveResult = {
       source: 'tavily',
       searched: true,
       results: results ?? [],
@@ -263,19 +267,17 @@ export async function retrieveRagWithLive({ query, topK, threshold, category, qu
         (results?.length ?? 0) > 0
           ? `Live web search (Tavily) returned ${results.length} result(s).`
           : 'Live web search (Tavily) returned no results.',
-    }),
-    async (e) => {
-      const rag = await ragPromise;
-      const sourceChecks = await liveCheckSources(rag.chunks, { fetchFn });
-      return {
-        source: 'refetch',
-        searched: false,
-        results: [],
-        sourceChecks,
-        note: `Live web search unavailable: ${String(e?.message ?? e).slice(0, 200)} Re-fetched ${sourceChecks.length} source URL(s) live instead; anything not re-fetched could not be searched.`,
-      };
-    },
-  );
-  const [rag, liveResult] = await Promise.all([ragPromise, livePromise]);
+    };
+  } catch (e) {
+    // Tavily failed: re-fetch the database sources live instead.
+    const sourceChecks = await liveCheckSources(rag.chunks, { fetchFn });
+    liveResult = {
+      source: 'refetch',
+      searched: false,
+      results: [],
+      sourceChecks,
+      note: `Live web search unavailable: ${String(e?.message ?? e).slice(0, 200)} Re-fetched ${sourceChecks.length} source URL(s) live instead; anything not re-fetched could not be searched.`,
+    };
+  }
   return { ...rag, live: liveResult };
 }

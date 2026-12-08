@@ -38,7 +38,7 @@ import { invokeWithRetries, createOpenRouterModel } from './model.mjs';
 import { writeJournalEntry, containsPersonalData } from './journals.mjs';
 import { addContact, addAppointment, addGoal, addProgress } from './menu.mjs';
 
-export const ORCHESTRATOR_MODEL = 'openrouter/free';
+export const ORCHESTRATOR_MODEL = 'google/gemma-3-4b-it';
 
 export function getOrchestratorModel(envOverrides, opts = {}) {
   const env = { ...loadEnv(), ...(envOverrides ?? {}) };

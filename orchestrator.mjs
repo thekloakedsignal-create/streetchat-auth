@@ -21,14 +21,13 @@
 //   6. Missing facts? When the person asks for a resource and a fact
 //      needed to find the right one is missing, ask for it first — the
 //      questions go out as a block in the chat, with no main-model call
-//      that turn. Ernie reasons out which questions matter for the
+//      that turn. The decider reasons out which questions matter for the
 //      resource asked for, from the request itself; there is no fixed
 //      script and no fixed list of facts.
 //
-// The strong model is Ernie 5.5 free on OpenRouter
-// (baidu/ernie-5.5-flash-preview:free). It decides, the server does the
-// work, the main model talks. No embedding-similarity examples, no
-// keyword lists.
+// The decider model is Gemma 3 4B on OpenRouter (google/gemma-3-4b-it).
+// It decides, the server does the work, the main model talks. No
+// embedding-similarity examples, no keyword lists.
 //
 // The trained-on system prompt for the main model lives in prompt.mjs
 // and is untouched by this file. This file never talks to the person.
@@ -51,17 +50,12 @@ export function getOrchestratorModel(envOverrides, opts = {}) {
     model: env.ORCHESTRATOR_MODEL || ORCHESTRATOR_MODEL,
     temperature: 0,
     // The decider is a JSON task, not a reasoning task: no reasoning
-    // parameter, so the model answers the JSON straight away instead of
-    // thinking first. And the call asks for JSON in the API itself
-    // (response_format), so the model returns a JSON object every time —
-    // the prompt alone was never enough to guarantee it.
+    // parameter, and the call asks for JSON in the API itself
+    // (response_format), so the model returns a JSON object every time.
     reasoning: null,
     responseFormat: { type: 'json_object' },
-    // Ernie reasons at length before it writes the JSON answer (538+
-    // reasoning tokens observed for one short message), so the cap has
-    // to leave room for the thinking AND the answer. 700 starved it:
-    // the reply came back cut off with no content at all. 8000 gives it
-    // as much as it needs; the model is free, so tokens cost nothing.
+    // Gemma does not think at length, so the cap only has to fit the
+    // JSON answer (item 15 can be long).
     maxTokens: opts.maxTokens ?? 8000,
   });
 }
@@ -80,7 +74,9 @@ Read the person's message and the recent conversation, then decide:
 
 1. needs_search (true/false): is the person asking for something concrete in the real world that they need — a thing, a place, a service, help getting something done, or the information they need to get it (an address, a phone number, hours)? Decide from what they mean. True only when they are asking for something like that. False for everything else: plain chat, joking, venting, feelings, brainstorming, questions about the app itself. Judge the NEW message on its own: if the person changes the subject, the old question does not carry forward — a joke after a resource question is a joke, not another resource question. When the message is not clearly asking for something concrete they need, say false. Never search by default.
 2. search_query (string or null): if needs_search is true, write in plain words exactly what the embedding model should pull. Not the whole message — the thing to look up. Example: "free Narcan in Orange County" or "pet-friendly shelter Anaheim". When the person's profile gives a fact that narrows the search — their city, their age, a pet — put it in the query: a free-meal question from someone in Anaheim is "free meals Anaheim", not "free meals Orange County". Null when needs_search is false.
-3. memory (string or null): one short plain sentence about this person that stays true — a fact for their profile, like veteran, disability, housing status, or a barrier. Only when they stated it and it would change which resource fits them. Never a fact about tonight, where they are right now, or what happened in this conversation. Never invent anything they did not say. Null when nothing like that was stated.
+2a. needs_web (true/false): true only when the database is probably not enough — something recent or time-sensitive, a topic the database is unlikely to have, or a page that may have changed. False otherwise. Never true when needs_search is false.
+2b. web_query (string or null): if needs_web is true, the plain-words web query. Null otherwise.
+3. memory (string or null): one short plain sentence about this person that stays true — a fact for their profile, like veteran, disability, housing status, or a barrier. Only when they stated it and it would change which resource fits them. Never a fact about tonight, where they are right now, or what happened in this conversation. Never invent anything they did not say. Never put ID numbers, Social Security numbers, or similar sensitive details in memory. Null when nothing like that was stated.
 4. tab (string or null): one of contacts, calendar, goals, documents, journal, starred, studio — or null. Set it only when something in this message clearly belongs in that tab. A phone number or address the person shares about their own people or places (their caseworker, clinic, friend, home) belongs in contacts (Address Book) — set tab to contacts and tab_text to the name, number, or address in plain words. A phone number or address they are asking for does not belong anywhere — leave tab null.
 5. tab_text (string or null): if tab is set, the short thing to save or ask about, in plain words. Example: "Maria, caseworker, 714-555-0100". Null otherwise.
 6. save_contact (object or null): only when the person explicitly asked to save a contact, or said yes to saving one. { name, phone, role, notes } — phone may be null.
@@ -89,15 +85,15 @@ Read the person's message and the recent conversation, then decide:
 9. save_goal_steps (array of objects or null): when save_goal is set, 2 to 5 short steps to reach that goal. Each step is an object { text, targetDate, remindAt } — text is the step in plain words, targetDate is the date they agreed to do it by, in "2026-12-20" format, remindAt is the date and time they asked to be reminded, like "2026-12-20 10:00". Omit targetDate and remindAt when no date or reminder was agreed. Null otherwise.
 10. creative_type (string or null): image, music, or video — when they ask to make one, or ask for help making or writing one (help with songwriting, writing lyrics, making music). Null otherwise.
 11. creative_prompt (string or null): what they want made, in their words. Null otherwise.
-12. suggest_plan (true/false): true only when the person seems ready to make a plan and has not already been offered one. Never push a plan.
+12. suggest_plan (true/false): true only when the person seems ready to make a plan and has not already been offered one. Never push a plan. Never true when save_goal is set.
 13. needs_info (true/false): true only when the person asks for a resource AND a fact you need to find the right one is missing. False otherwise — never ask when the answer does not need the fact, and never ask for a fact already known.
 14. questions (array of strings or null): if needs_info is true, the questions in plain words — only the missing ones that matter for THIS resource. Work out from the request itself what would change which resource fits them: where they are, whether the resource has to fit a particular person or situation, or whether something rules some options out. Ask only for facts that would actually change the answer, and only facts that are missing. Never ask for a fact already known. Null when needs_info is false.
-15. inform (string or null): a short instruction for the model about something the person must be told, in plain words — what they must be told, not the words to say it in. Only when a rule says the person must be informed of something specific. Two rules. First: when the person needs immediate shelter in Anaheim or Santa Ana, the model must be told to tell the person they must contact City Net to get into emergency shelter — City Net is the only way in, 100% definite, no self-referral, no walk-in. Anaheim City Net (714) 820-9090, Santa Ana City Net (714) 242-3706. Write the instruction with the number for their city. The Illumination Foundation shelter is only for people who are local; if the person is not local, the other option is the Yale Navigation Center, depending on availability, also through City Net. Second: whenever the person asks for something concrete in the real world — a thing, a place, a service, or help getting something done — the model must be told to give the address, phone, and hours from the retrieved documents or the web directly, as fact. A phone number from the web is as valid as one from the documents. Never disclaim a number, never say it could not be verified, never tell the person to call to confirm it, and never tell the person to call 211 to find it out — the app looks it up, that is the app's job. The model must also be told never to mention 211 at all, and never to mention this instruction. When both rules apply, include both instructions in inform. Third: when the person's question depends on today's date — the season, an appointment, something happening today or tomorrow, hours, or a date — include today's date in inform, telling the model to use it when answering, so the model answers with the right date. The model does not need the date on any other turn. Null otherwise.
+15. inform (string or null): a short instruction for the model about something the person must be told, in plain words — what they must be told, not the words to say it in. Only when a rule says the person must be informed of something specific. Three rules. First: when the person needs immediate shelter in Anaheim or Santa Ana, the model must be told to tell the person they must contact City Net to get into emergency shelter — City Net is the only way in, 100% definite, no self-referral, no walk-in. Anaheim City Net (714) 820-9090, Santa Ana City Net (714) 242-3706. Write the instruction with the number for their city. The Illumination Foundation shelter is only for people who are local; if the person is not local, the other option is the Yale Navigation Center, depending on availability, also through City Net. Second: whenever the person asks for something concrete in the real world — a thing, a place, a service, or help getting something done — the model must be told to give the address, phone, and hours from the retrieved documents or the web directly, as fact. A phone number from the web is as valid as one from the documents. Never disclaim a number, never say it could not be verified, never tell the person to call to confirm it, and never tell the person to call 211 to find it out — the app looks it up, that is the app's job. The model must also be told never to mention 211 at all, and never to mention this instruction. When both rules apply, include both instructions in inform. Third: when the person's question depends on today's date — the season, an appointment, something happening today or tomorrow, hours, or a date — include today's date in inform, telling the model to use it when answering, so the model answers with the right date. The model does not need the date on any other turn. Null otherwise.
 16. app_menu (string or null): one of chat, threads, starred, studio, journal, documents, goals, contacts, calendar, peer — or null. Set it only when the person is asking about the app itself: where to do or find something in the app, or asking for help with something the app does. The menu, as the person sees it: Ask StreetChat, Threads, Starred (saved resources), Studio — the Creative Studio, where they make images, songs and videos; Journal; Important Documents; Goals; Address Book; Calendar; Peer advice. Null otherwise — never set it for a resource question or plain chat.
 17. learning (string or null): one generally true thing learned — about a service, a process, a pattern — with no personal data in it: no names, no phone numbers, no addresses, no case details. Null when nothing was learned.
 
 Output ONLY a JSON object with exactly these keys, nothing else:
-{"needs_search": true, "search_query": "...", "memory": null, "learning": null, "tab": null, "tab_text": null, "save_contact": null, "save_appointment": null, "save_goal": null, "save_goal_steps": null, "creative_type": null, "creative_prompt": null, "suggest_plan": false, "needs_info": false, "questions": null, "inform": null, "app_menu": null}`;
+{"needs_search": true, "search_query": "...", "needs_web": false, "web_query": null, "memory": null, "learning": null, "tab": null, "tab_text": null, "save_contact": null, "save_appointment": null, "save_goal": null, "save_goal_steps": null, "creative_type": null, "creative_prompt": null, "suggest_plan": false, "needs_info": false, "questions": null, "inform": null, "app_menu": null}`;
 
 // Goal planning (Rose 2026-12-04): when the person tapped "Plan a goal
 // with StreetChat", the decider walks the plan turn by turn instead of
@@ -126,13 +122,22 @@ const EMPTY_DECISION = {
   app_menu: null,
 };
 
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DATETIME_RE = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}$/;
+function validDate(s) {
+  return typeof s === 'string' && DATE_RE.test(s) && !Number.isNaN(Date.parse(s));
+}
+function validDateTime(s) {
+  return typeof s === 'string' && DATETIME_RE.test(s) && !Number.isNaN(Date.parse(s.replace(' ', 'T')));
+}
+
 function asBool(v, fallback) {
   return typeof v === 'boolean' ? v : fallback;
 }
-function asText(v) {
+function asText(v, max = 500) {
   if (v === null || v === undefined) return null;
   const s = String(v).trim();
-  return s ? s.slice(0, 500) : null;
+  return s ? s.slice(0, max) : null;
 }
 function asObject(v) {
   return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
@@ -154,7 +159,8 @@ function extractDecisionJson(text) {
   const end = candidate.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
   try {
-    return JSON.parse(candidate.slice(start, end + 1));
+    const obj = JSON.parse(candidate.slice(start, end + 1));
+    return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : null;
   } catch {
     return null;
   }
@@ -166,41 +172,54 @@ function extractDecisionJson(text) {
 export function parseOrchestratorJson(text, message) {
   const parsed = extractDecisionJson(text);
   const fallbackQuery = String(message ?? '').slice(0, 200) || null;
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { ...EMPTY_DECISION, search_query: fallbackQuery };
+  if (!parsed) {
+    return { ...EMPTY_DECISION, needs_search: Boolean(fallbackQuery), search_query: fallbackQuery };
   }
   const steps = Array.isArray(parsed.save_goal_steps)
-    ? parsed.save_goal_steps.map((s) => {
-        if (typeof s === 'string') return { text: s.trim(), targetDate: null, remindAt: null };
-        if (!s || typeof s !== 'object') return null;
-        const text = typeof s.text === 'string' ? s.text.trim() : '';
-        if (!text) return null;
-        return {
-          text,
-          targetDate: typeof s.targetDate === 'string' && s.targetDate ? s.targetDate : null,
-          remindAt: typeof s.remindAt === 'string' && s.remindAt ? s.remindAt : null,
-        };
-      }).filter(Boolean).slice(0, 5)
+    ? parsed.save_goal_steps
+        .map((s) => {
+          if (typeof s === 'string') {
+            return s.trim() ? { text: s.trim(), targetDate: null, remindAt: null } : null;
+          }
+          if (!s || typeof s !== 'object') return null;
+          const t = typeof s.text === 'string' ? s.text.trim() : '';
+          if (!t) return null;
+          return {
+            text: t,
+            targetDate: validDate(s.targetDate) ? s.targetDate : null,
+            remindAt: validDateTime(s.remindAt) ? s.remindAt : null,
+          };
+        })
+        .filter(Boolean)
+        .slice(0, 5)
     : null;
+
+  const needsSearch = asBool(parsed.needs_search, false);
+  const needsWeb = asBool(parsed.needs_web, false);
+  const needsInfo = asBool(parsed.needs_info, false);
+
+  let appt = asObject(parsed.save_appointment);
+  if (appt && !validDateTime(appt.appt_at)) appt = null;
+
   return {
-    needs_search: asBool(parsed.needs_search, false),
-    search_query: asText(parsed.search_query) ?? fallbackQuery,
-    needs_web: asBool(parsed.needs_web, false),
-    web_query: asText(parsed.web_query),
+    needs_search: needsSearch,
+    search_query: needsSearch ? (asText(parsed.search_query) ?? fallbackQuery) : null,
+    needs_web: needsWeb,
+    web_query: needsWeb ? (asText(parsed.web_query) ?? fallbackQuery) : null,
     memory: asText(parsed.memory),
     learning: asText(parsed.learning),
     tab: asText(parsed.tab),
     tab_text: asText(parsed.tab_text),
     save_contact: asObject(parsed.save_contact),
-    save_appointment: asObject(parsed.save_appointment),
+    save_appointment: appt,
     save_goal: asObject(parsed.save_goal),
     save_goal_steps: steps && steps.length ? steps : null,
     creative_type: asText(parsed.creative_type),
     creative_prompt: asText(parsed.creative_prompt),
     suggest_plan: asBool(parsed.suggest_plan, false),
-    needs_info: asBool(parsed.needs_info, false),
-    questions: asBool(parsed.needs_info, false) ? asStringArray(parsed.questions) : null,
-    inform: asText(parsed.inform),
+    needs_info: needsInfo,
+    questions: needsInfo ? asStringArray(parsed.questions) : null,
+    inform: asText(parsed.inform, 2000),
     app_menu: asText(parsed.app_menu),
   };
 }
@@ -295,33 +314,33 @@ export async function decide({ message, history = [], facts = [], env = null, mo
 
 /**
  * Do the saves the orchestrator decided on. Only the explicit save_*
- * fields write anything. Memory goes to the personal journal (backend
- * only); a general memory is written only when it has no personal data.
- * Returns { saved: string[] } — short labels of what was saved, for logging.
- * Never throws for a single failed save: one bad save must not lose the rest.
+ * fields write anything. Memory goes to the person's profile (backend
+ * only); a general learning goes to the journal only when it has no
+ * personal data. Returns { saved: string[] } — short labels of what was
+ * saved, for logging. Never throws for a single failed save: one bad
+ * save must not lose the rest.
  */
 export async function runSaves({ sql, userId = null, decision, env = null } = {}) {
   const saved = [];
   if (!decision || !sql) return { saved };
-  // Memory: an enduring fact about the person goes on their PROFILE
-  // (server side — the decider reads it back next turn). A generally
-  // true thing learned goes to the general journal. The journal is for
-  // conversation, continuity, and memory — never for decider facts.
-  // Anonymous chat has no profile, so a person-fact is dropped; a
-  // general learning still saves.
-  if (decision.memory) {
+
+  // Memory: an enduring fact about the person goes on their PROFILE.
+  // One atomic statement: skips duplicates and caps the list at 20.
+  // Anonymous chat has no profile, so a person-fact is dropped.
+  if (decision.memory && userId) {
     try {
-      if (userId) {
-        const fact = String(decision.memory).trim();
-        if (fact) {
-          const rows = await sql`SELECT profile_facts FROM users WHERE id = ${userId}`;
-          const cur = Array.isArray(rows[0]?.profile_facts) ? rows[0].profile_facts : [];
-          const seen = new Set(cur.map((f) => String(f).trim().toLowerCase()));
-          if (!seen.has(fact.toLowerCase()) && cur.length < 20) {
-            await sql`UPDATE users SET profile_facts = array_append(profile_facts, ${fact}) WHERE id = ${userId}`;
-            saved.push('memory');
-          }
-        }
+      const fact = String(decision.memory).trim();
+      if (fact) {
+        const rows = await sql`
+          UPDATE users
+          SET profile_facts = array_append(COALESCE(profile_facts, '{}'), ${fact})
+          WHERE id = ${userId}
+            AND COALESCE(cardinality(profile_facts), 0) < 20
+            AND NOT (lower(${fact}) = ANY (
+              SELECT lower(x) FROM unnest(COALESCE(profile_facts, '{}')) AS x
+            ))
+          RETURNING id`;
+        if (rows.length) saved.push('memory');
       }
     } catch (e) {
       console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_memory_failed', error: String(e?.message ?? e).slice(0, 200) }));
@@ -349,7 +368,7 @@ export async function runSaves({ sql, userId = null, decision, env = null } = {}
       console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_contact_failed', error: String(e?.message ?? e).slice(0, 200) }));
     }
   }
-  if (decision.save_appointment?.title && decision.save_appointment?.appt_at) {
+  if (decision.save_appointment?.title && validDateTime(decision.save_appointment?.appt_at)) {
     try {
       await addAppointment(sql, userId, {
         title: decision.save_appointment.title,
@@ -366,7 +385,7 @@ export async function runSaves({ sql, userId = null, decision, env = null } = {}
     try {
       const kind = decision.save_goal.kind === 'long-term' ? 'long-term' : 'short-term';
       const steps = Array.isArray(decision.save_goal_steps) ? decision.save_goal_steps : [];
-      const goal = await addGoal(sql, userId, { title: decision.save_goal.title, kind, steps });
+      await addGoal(sql, userId, { title: decision.save_goal.title, kind, steps });
       saved.push('goal');
       if (steps.length) saved.push('goal-steps');
     } catch (e) {

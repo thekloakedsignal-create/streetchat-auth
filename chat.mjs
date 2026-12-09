@@ -39,6 +39,7 @@
 // A streaming variant (chatStream) yields reply chunks as they arrive.
 import { loadEnv } from './env.mjs';
 import { retrieveRagWithLive, tavilySearch } from './live.mjs';
+import { runAgentTurn } from './agent.mjs';
 import { decide, getProfileFacts, runSaves, tabInstruction, appMenuInstruction } from './orchestrator.mjs';
 import { buildChatPrompt } from './prompt.mjs';
 import { getJournalContext } from './journals.mjs';
@@ -434,6 +435,39 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
   if (userId) {
     const sql = neon(envObj.DATABASE_URL);
     user = await getUserById(sql, userId);
+  }
+
+  // Text-only turns go through the one tool-calling agent call
+  // (agent.mjs): the model calls real tools, gets real results back,
+  // and answers the person. The old decider + prompt pile + main
+  // model path below is kept only for turns carrying a photo, which
+  // the agent model does not read.
+  if (!hasImage) {
+    const agent = await runAgentTurn({ userId, message: effectiveMessage, history, env: envObj, language: lang, planning });
+    const reply = cleanReply(agent.reply);
+    return {
+      reply,
+      sources: publicSources(agent.sources ?? []),
+      journalUsed: agent.journalUsed,
+      sufficient: agent.sufficient,
+      confidence: agent.sufficient ? 'high' : 'none',
+      topSimilarity: agent.topSimilarity,
+      hotlinesMatched: [],
+      retrieved: agent.searched,
+      usedFallback: false,
+      orchestrator: {
+        needsSearch: agent.searched,
+        searchQuery: null,
+        needsWeb: (agent.live ?? []).length > 0,
+        tab: null,
+        saved: agent.saved,
+      },
+      gate: { reason: 'agent', needSim: null, chatSim: null, margin: null, keywordBoost: 0 },
+      live: (agent.live ?? []).length ? { source: 'tavily', searched: true, results: agent.live.length, note: null } : null,
+      retries: 0,
+      thinkingOnly: false,
+      user: user ? { id: user.id, username: user.username, displayName: user.display_name } : null,
+    };
   }
 
   const { gate, rag, journals, decision, profileFacts } = await gatherContext({ message: effectiveMessage, topK, category, userId, envObj, history, forceSkipRetrieval, language: lang, planning });

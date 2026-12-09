@@ -63,12 +63,12 @@ export function modelAvailable(envOverrides) {
 // OpenRouter model instead of a canned fallback. Featherless is ALWAYS
 // tried first; this is a last resort only. The fallback is a LIVE model
 // call — it generates the answer from the prompt, never a pre-written
-// script. Default model is Gemma 3 4B (Rose's pick, 2026-12-08 —
-// it replaces the free router after the latency problem);
+// script. Default model is Ernie 5.5 free (Rose's pick, 2026-11-28 —
+// it replaces the Nemotron fallback after the stereotyping problem);
 // override with OPENROUTER_FALLBACK_MODEL. The free tier rotates, so
 // if this model stops being free the env var is the fix.
 export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
-export const DEFAULT_FALLBACK_MODEL = 'google/gemma-3-4b-it';
+export const DEFAULT_FALLBACK_MODEL = 'openrouter/free';
 
 // --- Direct OpenRouter client (plain fetch, NO LangChain) -----------------
 // Rose: LangChain was for Featherless only — OpenRouter is called directly

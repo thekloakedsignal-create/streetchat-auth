@@ -105,37 +105,30 @@ export async function normalizeAttachments(raw) {
 // prompt builds without it and the model answers anyway. A journal
 // failure never stops the response.
 const EMPTY_JOURNALS = { personal: [], general: [], entries: [] };
-const logEvent = (event, e) =>
-  console.error(JSON.stringify({
-    ts: new Date().toISOString(),
-    event,
-    error: String(e?.message ?? e).slice(0, 200),
-  }));
-
 async function safeJournalContext({ userId, queryText = null, queryEmbedding = null, envObj }) {
   try {
     return await getJournalContext({ userId, queryText, queryEmbedding, limit: 3, env: envObj });
   } catch (e) {
-    logEvent('journal_context_failed', e);
+    console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'journal_context_failed', error: String(e?.message ?? e).slice(0, 200) }));
     return EMPTY_JOURNALS;
   }
 }
 
-const WEB_FALLBACK_NOTE = {
-  found: (n) => `The services database could not be searched, so this turn used a live web search (Tavily) instead — ${n} result(s).`,
-  empty: 'The services database could not be searched and the live web search returned nothing. Answer from what you know, and say plainly when you do not know something.',
-};
-
-async function webFallback(query, envObj) {
+// Nothing before the model may stop the response. If the database search
+// fails, the turn falls back to a live web search, and if that fails too,
+// the model still answers with no retrieved context.
+async function safeRetrieve({ query, topK, category, queryEmbedding, envObj, live }) {
   try {
-    return await tavilySearch(query, { env: envObj });
+    return await retrieveRagWithLive({ query, topK, category, queryEmbedding, env: envObj, live });
   } catch (e) {
-    logEvent('web_fallback_failed', e);
-    return [];
+    console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'rag_failed_web_fallback', error: String(e?.message ?? e).slice(0, 200) }));
   }
-}
-
-function fallbackResult({ query, queryEmbedding, results }) {
+  let results = [];
+  try {
+    results = await tavilySearch(query, { env: envObj });
+  } catch (e) {
+    console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'web_fallback_failed', error: String(e?.message ?? e).slice(0, 200) }));
+  }
   return {
     query,
     queryEmbedding: queryEmbedding ?? null,
@@ -150,22 +143,11 @@ function fallbackResult({ query, queryEmbedding, results }) {
       searched: results.length > 0,
       results,
       sourceChecks: [],
-      note: results.length ? WEB_FALLBACK_NOTE.found(results.length) : WEB_FALLBACK_NOTE.empty,
+      note: results.length
+        ? `The services database could not be searched, so this turn used a live web search (Tavily) instead — ${results.length} result(s).`
+        : 'The services database could not be searched and the live web search returned nothing. Answer from what you know, and say plainly when you do not know something.',
     },
   };
-}
-
-// Nothing before the model may stop the response. If the database search
-// fails, the turn falls back to a live web search, and if that fails too,
-// the model still answers with no retrieved context.
-async function safeRetrieve({ query, topK, category, queryEmbedding, envObj, live }) {
-  try {
-    return await retrieveRagWithLive({ query, topK, category, queryEmbedding, env: envObj, live });
-  } catch (e) {
-    logEvent('rag_failed_web_fallback', e);
-  }
-  const results = await webFallback(query, envObj);
-  return fallbackResult({ query, queryEmbedding, results });
 }
 
 // Answers to the decider's questions, as a step in the workflow.

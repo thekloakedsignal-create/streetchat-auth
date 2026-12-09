@@ -69,18 +69,9 @@ function renderJournal(personal, general) {
 }
 
 function renderProfileFacts(facts) {
-  const seen = new Set();
-  const list = [];
-  for (const f of facts ?? []) {
-    const s = String(f ?? '').trim();
-    if (!s) continue;
-    const key = s.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    list.push(s);
-  }
+  const list = (facts ?? []).map((f) => String(f ?? '').trim()).filter(Boolean);
   if (!list.length) return null;
-  return `About the person you are talking to:\n${list.map((f) => `- ${f}`).join('\n')}`;
+  return `What we know about this person:\n${list.map((f) => `- ${f}`).join('\n')}`;
 }
 
 function renderLive(live) {
@@ -186,12 +177,8 @@ export function buildChatPrompt({
     if (profileText) parts.push(profileText);
     if (journalText) parts.push(journalText);
     if (fileText) parts.push(fileText);
-    // Context first, labelled as context, then the person's own words
-    // under their own label, in one user message. Context is never
-    // presented as if the person said it.
-    let out = '';
-    if (parts.length) out += `CONTEXT:\n${parts.join('\n\n')}\n\n`;
-    out += `CURRENT USER MESSAGE:\n${question}`;
+    let out = question;
+    if (parts.length) out += `\n\nThis information may help you answer the question:\n\n${parts.join('\n\n')}`;
     // Rose's own prompts for this turn (tab / plan / Art Studio).
     // They ride after the retrieved information, as their own short
     // instruction — never before the user's words, never in the system

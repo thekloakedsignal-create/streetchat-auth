@@ -24,7 +24,7 @@ import { createThread, getThread, getThreads, getThreadTurns, recordWebChatTurn 
 import { chat, normalizeAttachments } from './chat.mjs';
 import { submitPeerAdvice, listPendingPeerAdvice, reviewPeerAdvice } from './peer_advice.mjs';
 import { summarizeToJournal } from './journals.mjs';
-import { synthesizeSpeech, transcribeAudioOpenRouter, generateImage, generateSong, generateVideo, getVideoJob } from './media.mjs';
+import { synthesizeSpeech, transcribeAudioOpenRouter, generateImage, generateSong, generateVideo, getVideoJob, writeStudioPrompt } from './media.mjs';
 import { listUserFiles, getUserFileDb, deleteUserFileDb, putUserFileDb } from './storage.mjs';
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB; TextBee payloads are a few hundred bytes
@@ -786,6 +786,38 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           return;
         }
         sendJson(res, 200, { text: out.text });
+        return;
+      }
+
+      // --- Studio prompt wand: POST /api/media/prompt {kind, prompt, language} ---
+      // Logged-in web users only. StreetChat rewrites the person's rough
+      // idea as a detailed generation prompt, in the app's chosen
+      // language. Does not count against the daily making limits.
+      if (req.method === 'POST' && url.pathname === '/api/media/prompt') {
+        const session = await getWebSession(sql, req);
+        if (!session) {
+          sendJson(res, 401, { error: 'not logged in' });
+          return;
+        }
+        const parsed = await readJsonBody(req);
+        if (parsed.error) {
+          sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
+          return;
+        }
+        const body = parsed.body ?? {};
+        const kind = typeof body.kind === 'string' ? body.kind.trim() : '';
+        const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+        const language = body.language === 'es' ? 'es' : 'en';
+        if (!['image', 'music', 'video'].includes(kind) || !prompt) {
+          sendJson(res, 400, { error: 'missing kind or prompt' });
+          return;
+        }
+        try {
+          const out = await writeStudioPrompt({ kind, prompt, language });
+          sendJson(res, 200, { prompt: out.prompt });
+        } catch {
+          sendJson(res, 502, { error: 'Could not write the prompt right now.' });
+        }
         return;
       }
 

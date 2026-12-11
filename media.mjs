@@ -936,3 +936,53 @@ export async function getVideoJob({ sql, userId, jobId, env, fetchFn, s3 = null 
   }
   return getFalVideoJob({ sql, userId, jobId, env, fetchFn });
 }
+
+// --- Studio prompt wand ---
+// StreetChat rewrites a rough idea as a detailed generation prompt.
+// Same model as chat (agent.mjs AGENT_MODEL; ORCHESTRATOR_MODEL overrides
+// both). The prompt comes back in the app's chosen language, the one
+// from the person's profile, never switched by tab.
+export const STUDIO_PROMPT_MODEL = 'google/gemini-3-flash-preview';
+const STUDIO_PROMPT_DETAIL = {
+  image: 'Add concrete visual detail: setting, light, color, composition, mood, and art style.',
+  music: 'Add musical detail: genre, instruments, tempo, mood, and whether it has vocals; if it has vocals, say what the singing is about.',
+  video: 'Add motion detail: what happens, how the camera moves, setting, light, and mood.',
+};
+const STUDIO_PROMPT_KIND = { image: 'an image', music: 'a song', video: 'a video' };
+
+export async function writeStudioPrompt({ kind, prompt, language = 'en', env, fetchFn }) {
+  const e = env ?? loadEnv();
+  const key = requireKey(e, 'OPENROUTER_API_KEY', 'OpenRouter studio prompt (key at openrouter.ai)');
+  const instruction =
+    'You are StreetChat, helping someone in the Creative Studio. ' +
+    `They typed a rough idea for ${STUDIO_PROMPT_KIND[kind]}. ` +
+    'Rewrite it as one detailed, effective prompt they can generate from. ' +
+    'Keep their subject, meaning, and feeling exactly; do not change what it is about. ' +
+    STUDIO_PROMPT_DETAIL[kind] + ' ' +
+    `Write the prompt in ${language === 'es' ? 'Spanish' : 'English'}. ` +
+    'Output only the prompt itself, no introduction, no explanation, no quotes around it.';
+  const doFetch = fetchFn ?? fetch;
+  const res = await doFetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(60000),
+    body: JSON.stringify({
+      model: e.ORCHESTRATOR_MODEL || STUDIO_PROMPT_MODEL,
+      messages: [
+        { role: 'system', content: instruction },
+        { role: 'user', content: prompt },
+      ],
+      temperature: 0.7,
+      reasoning: { effort: 'low' },
+    }),
+  });
+  if (!res.ok) {
+    const body = await readErrorText(res);
+    throw new Error(`Studio prompt failed: ${res.status} ${body}`);
+  }
+  const data = await res.json();
+  const text = data?.choices?.[0]?.message?.content;
+  const out = typeof text === 'string' ? text.trim() : '';
+  if (!out) throw new Error('Studio prompt came back empty.');
+  return { prompt: out };
+}

@@ -14,23 +14,20 @@ import {
   revokeSessionById,
 } from './sessions.mjs';
 
-// Reply texts (kept short: these travel as SMS).
-export const SMS_GREETING =
-  'Hi, this is StreetChat. Reply with your username (first and last name) to log in.';
-export const SMS_PHRASE_PROMPT = 'Thanks. Now reply with your personal phrase.';
+// Reply texts. Login is one shot: "LOGIN Jane Doe/password" in a single
+// text. The welcome message covers login and guest chat in one message;
+// it answers a bare LOGIN and rides at the start of the reply to a
+// guest's first text.
+export const SMS_WELCOME =
+  "Hi, this is StreetChat. If you want to log in, reply LOGIN with your username and password, like this: LOGIN Jane Doe/password. If you just want to chat, that's fine too, but I can't access your personal information until you log in. What can I help you with?";
 export const SMS_HELP =
   'StreetChat: Text STATUS to check your login, or LOGOUT to log out. Your account and saved things are the same on the web and by text.';
 export const SMS_LOGGED_OUT =
-  'You have been logged out of StreetChat on this phone. Text LOGIN to log in again, or text your question to chat as a guest.';
-// First text from a number that is not signed in: the person is told they
-// are chatting as a guest and how to reach their account. Rides at the
-// start of the reply to that first text, before the answer.
-export const SMS_GUEST_INTRO =
-  'You are chatting as a guest. If you want your account and saved things, text LOGIN to sign in.';
+  'You have been logged out of StreetChat on this phone. Reply LOGIN Jane Doe/password to log in again, or text your question to chat as a guest.';
 export const SMS_GUEST_HELP =
-  'StreetChat: text your question and I will answer. To use your account, text LOGIN to sign in.';
+  'StreetChat: text your question and I will answer. To use your account, reply LOGIN Jane Doe/password.';
 export const SMS_NOT_LOGGED_IN =
-  'You are not logged in. Text LOGIN to sign in, or just text your question to chat as a guest.';
+  'You are not logged in. Reply LOGIN Jane Doe/password to sign in, or just text your question to chat as a guest.';
 
 export function loggedInReply(displayName) {
   return `You're logged in as ${displayName}. Text HELP for options, LOGOUT to log out.`;
@@ -130,53 +127,13 @@ async function clearConversation(sql, phone) {
   await sql`DELETE FROM sms_conversations WHERE phone_number = ${phone}`;
 }
 
-const SMS_MAX_SEGMENTS = 5;
-const SMS_SEGMENT_CHARS = 150;
-const SMS_MORE_SUFFIX = '… (more on the web)';
-
-/**
- * Split a reply into SMS segments of at most 150 chars each, breaking on
- * word boundaries (whitespace is kept at the end of the segment it follows,
- * so joining the segments with '' reproduces the input exactly). A single
- * word longer than 150 chars is hard-split. If the reply needs more than
- * 5 segments, only the first 5 are kept and '… (more on the web)' is
- * appended to the last one (trimming it first so it still fits in 150).
- */
+// One reply, one message. TextBee usage is counted per message, so the
+// whole reply goes out as a single SMS and the phone network stitches
+// long texts together on the receiving phone. No chopping, no cut-off.
 export function splitSms(text) {
   const s = String(text ?? '').trim();
   if (!s) return [];
-  const segments = [];
-  let start = 0;
-  while (start < s.length) {
-    if (s.length - start <= SMS_SEGMENT_CHARS) {
-      segments.push(s.slice(start));
-      break;
-    }
-    // Last whitespace strictly inside the 150-char window (so the segment
-    // including that whitespace still fits in 150 chars).
-    let breakAt = -1;
-    for (let i = start + SMS_SEGMENT_CHARS - 1; i > start; i--) {
-      if (/\s/.test(s[i])) { breakAt = i; break; }
-    }
-    if (breakAt === -1) {
-      // No word boundary in the window: hard-split at 150 chars.
-      segments.push(s.slice(start, start + SMS_SEGMENT_CHARS));
-      start += SMS_SEGMENT_CHARS;
-    } else {
-      segments.push(s.slice(start, breakAt + 1));
-      start = breakAt + 1;
-    }
-  }
-  if (segments.length > SMS_MAX_SEGMENTS) {
-    const kept = segments.slice(0, SMS_MAX_SEGMENTS);
-    let last = kept[SMS_MAX_SEGMENTS - 1];
-    if (last.length + SMS_MORE_SUFFIX.length > SMS_SEGMENT_CHARS) {
-      last = last.slice(0, SMS_SEGMENT_CHARS - SMS_MORE_SUFFIX.length).trimEnd();
-    }
-    kept[SMS_MAX_SEGMENTS - 1] = last + SMS_MORE_SUFFIX;
-    return kept;
-  }
-  return segments;
+  return [s];
 }
 
 // A guest's first text gets the sign-in explanation. The window is 30
@@ -264,7 +221,7 @@ export async function handleIncomingSms(sql, { sender, text }, opts = {}) {
     const user = await getUserById(sql, session.session.userId);
     const displayName = user?.display_name ?? 'StreetChat';
     const command = body.toUpperCase();
-    if (command === 'LOGIN') {
+    if (/^LOGIN\b/i.test(body)) {
       logEvent('sms_login_already', phone, {});
       return { phone, reply: `You're already logged in as ${displayName}.` };
     }
@@ -314,26 +271,29 @@ export async function handleIncomingSms(sql, { sender, text }, opts = {}) {
     }
   }
 
-  // 2. No live session: a guest chats, or the person signs in with LOGIN.
-  // A half-finished login is picked up where it left off.
+  // 2. No live session: a guest chats, or the person signs in with one
+  // text: "LOGIN Jane Doe/password". A bare LOGIN gets the welcome
+  // message with the format. The legacy two-step login states are
+  // treated as credentials too, so a password never falls through to
+  // guest chat.
   const convo = await getConversation(sql, phone);
-  if (convo?.state === 'awaiting_username') {
-    const username = normName(body);
-    if (!username) {
-      return { phone, reply: 'Please reply with your username (first and last name).' };
+  const loginMatch = body.match(/^LOGIN\s+(.+)$/is);
+  const legacyLogin =
+    convo?.state === 'awaiting_username' || convo?.state === 'awaiting_phrase';
+  if (loginMatch || legacyLogin) {
+    const creds = loginMatch ? loginMatch[1].trim() : body;
+    const sep = creds.search(/[/,\n]/);
+    const username = sep === -1 ? '' : normName(creds.slice(0, sep));
+    const password = sep === -1 ? '' : creds.slice(sep + 1).trim();
+    if (!username || !password) {
+      return { phone, reply: SMS_WELCOME };
     }
-    await setConversation(sql, phone, 'awaiting_phrase', username);
-    logEvent('sms_username_received', phone, {});
-    return { phone, reply: SMS_PHRASE_PROMPT };
-  }
-
-  if (convo?.state === 'awaiting_phrase') {
-    // `body` is the personal phrase. It is passed straight to loginUser
-    // and never logged, never stored, never echoed back.
-    const result = await loginUser(sql, { username: convo.pending_username, phrase: body });
+    // The password is passed straight to loginUser and never logged,
+    // never stored, never echoed back.
+    const result = await loginUser(sql, { username, phrase: password });
     if (!result.ok) {
-      // Identical generic message whether the username or the phrase was wrong:
-      // no enumeration. There is no lockout (Rose 2026-11-30).
+      // Identical generic message whether the username or the password
+      // was wrong: no enumeration. There is no lockout (Rose 2026-11-30).
       await clearConversation(sql, phone);
       logEvent('sms_login_failed', phone, {});
       return { phone, reply: GENERIC_FAILURE };
@@ -346,9 +306,8 @@ export async function handleIncomingSms(sql, { sender, text }, opts = {}) {
 
   const command = body.toUpperCase();
   if (command === 'LOGIN') {
-    await setConversation(sql, phone, 'awaiting_username', null);
     logEvent('sms_login_start', phone, {});
-    return { phone, reply: SMS_GREETING };
+    return { phone, reply: SMS_WELCOME };
   }
   if (command === 'HELP') {
     logEvent('sms_guest_help', phone, {});
@@ -375,7 +334,7 @@ export async function handleIncomingSms(sql, { sender, text }, opts = {}) {
       ? questions.map((q, i) => `${i + 1}. ${q}`).join('\n')
       : (out?.reply ?? '');
     const bareReply = reply;
-    if (firstText && reply) reply = `${SMS_GUEST_INTRO}\n\n${reply}`;
+    if (firstText && reply) reply = `${SMS_WELCOME}\n\n${reply}`;
     await setConversation(sql, phone, 'guest', null);
     if (bareReply) await recordSmsTurn(sql, phone, null, body, bareReply);
     return {

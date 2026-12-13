@@ -193,6 +193,7 @@
       .star-body{max-height:60vh; overflow:auto; line-height:1.55; font-size:.95rem}
       .star-body a{color:var(--accent-ink); font-weight:700}
       .star-btn{width:48px; height:48px; border-radius:0; border:1px solid var(--line); background:var(--surface); font-size:1.35rem; line-height:1; cursor:pointer; color:#9a9aa5; flex-shrink:0}
+      .copy-btn{display:block; margin-top:8px; padding:8px 14px; border-radius:0; border:1px solid var(--line); background:var(--surface); color:var(--muted); font-weight:700; cursor:pointer; min-height:40px}
       .star-btn.starred{background:#fff7cc; border-color:#e6c200; color:#b58900}
       @media (prefers-color-scheme:dark){ .star-btn.starred{background:#2a2400; color:#ffd60a} }
       :root[data-theme="dark"] .star-btn.starred{background:#2a2400; color:#ffd60a}
@@ -1641,7 +1642,29 @@
           }
           return html;
         }
-        function addMsg(text, who){ var d=document.createElement('div'); d.className='msg '+who; if(who==='bot'){ d.innerHTML=renderMd(text); } else { d.textContent=text; } chatLog.appendChild(d); d.scrollIntoView({block:'nearest'}); return d; }
+        function addCopyBtn(d, plain){
+          plain = (plain != null ? plain : d.innerText).trim();
+          if(!plain) return;
+          var b=document.createElement('button');
+          b.type='button'; b.className='copy-btn';
+          b.textContent = currentLang==='es' ? 'Copiar' : 'Copy';
+          b.setAttribute('aria-label', currentLang==='es' ? 'Copiar esta respuesta' : 'Copy this response');
+          b.addEventListener('click', function(){
+            function done(){ b.textContent = currentLang==='es' ? 'Copiado' : 'Copied';
+              setTimeout(function(){ b.textContent = currentLang==='es' ? 'Copiar' : 'Copy'; }, 1600); }
+            if(navigator.clipboard && navigator.clipboard.writeText){
+              navigator.clipboard.writeText(plain).then(done).catch(function(){ console.error('copy failed'); });
+            } else {
+              var ta=document.createElement('textarea');
+              ta.value=plain; ta.style.position='fixed'; ta.style.opacity='0';
+              document.body.appendChild(ta); ta.select();
+              try{ document.execCommand('copy'); done(); }catch(e){ console.error('copy failed', e); }
+              document.body.removeChild(ta);
+            }
+          });
+          d.appendChild(b);
+        }
+        function addMsg(text, who){ var d=document.createElement('div'); d.className='msg '+who; if(who==='bot'){ d.innerHTML=renderMd(text); } else { d.textContent=text; } chatLog.appendChild(d); if(who==='bot') addCopyBtn(d); d.scrollIntoView({block:'nearest'}); return d; }
         /* Waiting state: three small squares fading in sequence, one two
            three. No words — the app never says "waking up the server".
            finishBotMsg replaces the dots with the reply (rendered markdown). */
@@ -1650,6 +1673,7 @@
         function showDots(el){ if(el) el.innerHTML=DOTS_HTML; }
         function finishBotMsg(d, text, sources){
           d.innerHTML=renderMd(text);
+          var plainReply = d.innerText;
           if(signedIn && Array.isArray(sources) && sources.length){
             // Suggested stars only — the reply text above is untouched.
             // One row per resource: the same document can come back as
@@ -1677,6 +1701,7 @@
               d.appendChild(src);
             }
           }
+          addCopyBtn(d, plainReply);
           d.scrollIntoView({block:'nearest'});
         }
         var chatHistory=[];

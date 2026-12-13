@@ -149,6 +149,29 @@ async function readJsonBody(req, maxBytes = MAX_API_BODY_BYTES) {
   }
 }
 
+// Chat responses stream newline-delimited JSON on the already-open
+// request: a {type:'searching'} line the moment the agent's database
+// search tool starts, then the final {type:'reply', ...} line with
+// the same payload the single JSON response used to carry.
+function startChatStream(res) {
+  res.writeHead(200, {
+    'Content-Type': 'application/x-ndjson; charset=utf-8',
+    'Cache-Control': 'no-cache',
+    'X-Accel-Buffering': 'no',
+  });
+  let searchingSent = false;
+  return {
+    onSearch() {
+      if (searchingSent) return;
+      searchingSent = true;
+      res.write(JSON.stringify({ type: 'searching' }) + '\n');
+    },
+    finish(payload) {
+      res.end(JSON.stringify({ type: 'reply', ...payload }) + '\n');
+    },
+  };
+}
+
 function sendJson(res, status, obj, extraHeaders = {}) {
   res.writeHead(status, { 'Content-Type': 'application/json', ...extraHeaders });
   res.end(JSON.stringify(obj));
@@ -510,7 +533,14 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
         if (askedThreadId) thread = await getThread(sql, session.userId, askedThreadId);
         if (!thread) thread = await createThread(sql, session.userId, message);
         const threadId = thread.id;
-        const out = await chatFn({ userId: session.userId, message, history, attachments, language, planning: body.planning === true });
+        const stream = startChatStream(res);
+        let out;
+        try {
+          out = await chatFn({ userId: session.userId, message, history, attachments, language, planning: body.planning === true, onSearch: stream.onSearch });
+        } catch {
+          stream.finish({ reply: null, threadId, questions: null, sources: [] });
+          return;
+        }
         const reply = out.reply;
         // Journal in the background: the reply is already in hand, and a
         // journaling failure must never fail the chat response. A questions
@@ -531,7 +561,7 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           // questions turn has no reply to save.
           recordWebChatTurn(sql, session.userId, threadId, message.trim() || '[Attached file: ' + attachments.map((a) => a.name).join(', ') + ']', reply).catch(() => {});
         }
-        sendJson(res, 200, {
+        stream.finish({
           reply: out.reply,
           threadId,
           questions: out.questions ?? null,
@@ -619,8 +649,15 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
         }
         const history = Array.isArray(body.history) ? body.history : [];
         const language = body.language === 'es' ? 'es' : 'en';
-        const out = await chatFn({ userId: null, message, history, attachments, language });
-        sendJson(res, 200, {
+        const stream = startChatStream(res);
+        let out;
+        try {
+          out = await chatFn({ userId: null, message, history, attachments, language, onSearch: stream.onSearch });
+        } catch {
+          stream.finish({ reply: null, questions: null, sources: [] });
+          return;
+        }
+        stream.finish({
           reply: out.reply,
           questions: out.questions ?? null,
           sources: out.sources,

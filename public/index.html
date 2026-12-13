@@ -324,6 +324,8 @@
       .voice-panel .vp-row{display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; margin-top:10px}
       .voice-panel .vp-row .btn{flex:1 1 130px}
       .voice-status{font-size:.92rem; color:var(--muted); min-height:1.3em; margin-top:10px; line-height:1.45}
+      .skip-btn{padding:10px 16px; border-radius:0; border:1px solid var(--line); background:var(--surface); color:var(--ink); font-weight:700; cursor:pointer; min-height:44px; margin-top:4px}
+      .skip-btn[hidden]{display:none}
       @media (prefers-reduced-motion:no-preference){ .in-ask .mic-btn.listening svg{animation:micpulse 1.1s ease-in-out infinite} @keyframes micpulse{0%,100%{transform:scale(1)}50%{transform:scale(1.18)}} }
 
       @media (prefers-reduced-motion:no-preference){ .send-btn svg{transition:transform .15s ease} .send-btn:hover svg{transform:translate(2px,-2px)} }
@@ -793,6 +795,7 @@
         <section class="view" id="view-chat">
           <div class="chat-log" id="chatLog" aria-live="polite"></div>
           <p class="voice-status" id="voiceStatus" role="status"></p>
+          <button class="skip-btn" id="skipBtn" type="button" hidden>Skip response</button>
           <div class="attach-row" id="attachRow" hidden></div>
           <form class="in-ask" id="insideAsk">
             <label for="insideInput" style="position:absolute;left:-9999px;">Ask StreetChat</label>
@@ -1328,7 +1331,7 @@
            what comes back: HeyGen answers 44.1 kHz mono PCM, the Fish
            Audio fallback answers mp3. There is no phone fallback voice:
            if the server voice fails, it tries the server once more. */
-        var ttsCtx=null, ttsSource=null, ttsEl=null, ttsToken=0, ttsQueue=[], ttsPlaying=false;
+        var ttsCtx=null, ttsSource=null, ttsEl=null, ttsToken=0, ttsQueue=[], ttsPlaying=false, ttsDrainCb=null;
         /* Stop a reply being read out. The server audio (HeyGen / Fish)
            is stopped directly. The phone's built-in speech system is
            left alone here: on iPhone, cancelling it right before
@@ -1337,7 +1340,8 @@
            this before recognition. */
         function stopSpokenAudio(){
           ttsToken++;
-          ttsQueue=[]; ttsPlaying=false;
+          ttsQueue=[]; ttsPlaying=false; ttsDrainCb=null;
+          var sk=document.getElementById('skipBtn'); if(sk) sk.hidden=true;
           if(ttsSource){ try{ ttsSource.stop(); }catch(e){} ttsSource=null; }
           if(ttsEl){ try{ ttsEl.pause(); }catch(e){} ttsEl=null; }
         }
@@ -1397,7 +1401,7 @@
           if(token!==ttsToken) return;
           if(ttsPlaying) return;
           var next=ttsQueue.shift();
-          if(!next) return;
+          if(!next){ if(ttsDrainCb) ttsDrainCb(); return; }
           ttsPlaying=true;
           if(next.ct.indexOf('pcm')>=0 || next.ct.indexOf('octet-stream')>=0){
             playPcm(next.buf, function(){ ttsPlaying=false; if(token===ttsToken) playNextTts(token); }).then(function(ok){ if(!ok){ ttsPlaying=false; if(token===ttsToken) playNextTts(token); } });
@@ -1433,9 +1437,9 @@
             .replace(/[ \t]+/g,' ')
             .trim();
         }
-        function speakText(text){
+        function speakText(text, onDone){
           text=stripMarkdownForSpeech(text);
-          if(!text) return;
+          if(!text){ if(onDone) onDone(); return; }
           stopSpokenAudio();
           var token=ttsToken;
           // Sentence by sentence: the first sentence speaks as soon as
@@ -1443,11 +1447,22 @@
           // One request at a time, in order, so the server is never hit
           // with a whole reply's worth of calls at once.
           var sentences=splitSentences(text);
-          if(!sentences.length) return;
+          if(!sentences.length){ if(onDone) onDone(); return; }
+          var sk=document.getElementById('skipBtn');
+          if(sk){ sk.textContent = currentLang==='es' ? 'Saltar respuesta' : 'Skip response'; sk.hidden=false; }
+          var fetchedAll=false, doneFired=false;
+          function maybeDone(){
+            if(!doneFired && fetchedAll && !ttsPlaying && !ttsQueue.length && token===ttsToken){
+              doneFired=true;
+              var sk2=document.getElementById('skipBtn'); if(sk2) sk2.hidden=true;
+              if(onDone) onDone();
+            }
+          }
+          ttsDrainCb=maybeDone;
           var i=0;
           function fetchNext(){
             if(token!==ttsToken) return;
-            if(i>=sentences.length) return;
+            if(i>=sentences.length){ fetchedAll=true; maybeDone(); return; }
             fetchSentence(sentences[i++], 0);
           }
           function fetchSentence(sentence, n){
@@ -1508,8 +1523,9 @@
            tapped again. */
         var micBtn=document.getElementById('micBtn'), voiceStatus=document.getElementById('voiceStatus');
         var mediaRecorder=null, micStream=null, audioChunks=[], listening=false, silenceTimer=null, silenceStart=0, silenceCount=0;
+        var voiceMode=false, discardRecording=false;
         function paintTalk(){
-          micBtn.classList.toggle('listening', listening);
+          micBtn.classList.toggle('listening', listening || voiceMode);
         }
         function releaseMic(){
           if(micStream){ micStream.getTracks().forEach(function(t){ try{ t.stop(); }catch(e){} }); micStream=null; }
@@ -1524,7 +1540,8 @@
           audioChunks=[];
           mediaRecorder=null;
           releaseMic();
-          if(!blob.size){ voiceStatus.textContent=''; return; }
+          if(discardRecording){ discardRecording=false; voiceStatus.textContent=''; return; }
+          if(!blob.size){ voiceStatus.textContent=''; if(voiceMode) startListening(); return; }
           voiceStatus.textContent = currentLang==='es' ? 'Entendido…' : 'Got it…';
           var reader=new FileReader();
           reader.onload=function(){
@@ -1534,17 +1551,28 @@
                 ask(r.data.text.trim(), null, true);
               } else {
                 try{ console.error('StreetChat mic: transcription failed', r.status); }catch(e){}
+                if(voiceMode) startListening();
               }
             });
           };
-          reader.onerror=function(){ voiceStatus.textContent=''; try{ console.error('StreetChat mic: could not read recording'); }catch(e){} };
+          reader.onerror=function(){ voiceStatus.textContent=''; try{ console.error('StreetChat mic: could not read recording'); }catch(e){} if(voiceMode) startListening(); };
           reader.readAsDataURL(blob);
         }
+        /* Voice mode: tap the mic to turn it on, tap again to turn it
+           off. While on, the loop is listen, pause, answer out loud,
+           listen again. Turning off mid-sentence discards that
+           recording; turning off while StreetChat speaks stops the
+           audio. */
         micBtn.addEventListener('click', function(){
-          if(listening){
-            /* Tap again to stop: the recorder's onstop sends it. */
+          if(voiceMode){
+            voiceMode=false;
+            discardRecording=true;
             resetMic();
-            try{ if(mediaRecorder && mediaRecorder.state!=='inactive') mediaRecorder.stop(); }catch(e){ sendRecording(); }
+            try{ if(mediaRecorder && mediaRecorder.state!=='inactive') mediaRecorder.stop(); }catch(e){}
+            releaseMic();
+            stopSpokenAudio();
+            voiceStatus.textContent='';
+            paintTalk();
             return;
           }
           if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder){
@@ -1558,8 +1586,18 @@
             if(vp && typeof vp.showModal==='function') vp.showModal();
             return;
           }
+          voiceMode=true; paintTalk();
+          startListening();
+        });
+        document.getElementById('skipBtn').addEventListener('click', function(){
+          stopSpokenAudio();
+          if(voiceMode) startListening();
+        });
+        function startListening(){
+          if(!voiceMode || listening) return;
           voiceStatus.textContent = currentLang==='es' ? 'Empezando el micrófono…' : 'Starting the microphone…';
           navigator.mediaDevices.getUserMedia({ audio:true }).then(function(stream){
+            if(!voiceMode){ stream.getTracks().forEach(function(t){ try{ t.stop(); }catch(e){} }); return; }
             micStream=stream;
             var mimeType='';
             try{
@@ -1569,10 +1607,10 @@
             }catch(e){}
             audioChunks=[];
             try{ mediaRecorder=new MediaRecorder(stream, mimeType?{mimeType:mimeType}:undefined); }
-            catch(e){ releaseMic(); voiceStatus.textContent=''; try{ console.error('StreetChat mic: could not start recording', e); }catch(err){} return; }
+            catch(e){ releaseMic(); voiceStatus.textContent=''; voiceMode=false; paintTalk(); try{ console.error('StreetChat mic: could not start recording', e); }catch(err){} return; }
             mediaRecorder.ondataavailable=function(ev){ if(ev.data && ev.data.size) audioChunks.push(ev.data); };
             mediaRecorder.onstop=function(){ sendRecording(); };
-            try{ mediaRecorder.start(); }catch(e){ releaseMic(); voiceStatus.textContent=''; try{ console.error('StreetChat mic: could not start recording', e); }catch(err){} return; }
+            try{ mediaRecorder.start(); }catch(e){ releaseMic(); voiceStatus.textContent=''; voiceMode=false; paintTalk(); try{ console.error('StreetChat mic: could not start recording', e); }catch(err){} return; }
             listening=true; paintTalk();
             voiceStatus.textContent = currentLang==='es' ? 'Escuchando… di tu pregunta.' : 'Listening… say your question.';
             try{
@@ -1581,13 +1619,14 @@
                 var micAn=ttsCtx.createAnalyser(); micAn.fftSize=512; micSrc.connect(micAn);
                 var micBuf=new Uint8Array(micAn.fftSize);
                 silenceStart=Date.now(); silenceCount=0;
+                var heardSpeech=false;
                 silenceTimer=setInterval(function(){
                   if(!listening){ clearInterval(silenceTimer); silenceTimer=null; return; }
                   micAn.getByteTimeDomainData(micBuf);
                   var sum=0; for(var i=0;i<micBuf.length;i++){ var v=(micBuf[i]-128)/128; sum+=v*v; }
                   var rms=Math.sqrt(sum/micBuf.length);
-                  if(rms<0.02){ silenceCount++; } else { silenceCount=0; }
-                  if(silenceCount>=20 && Date.now()-silenceStart>1000){
+                  if(rms<0.02){ if(heardSpeech) silenceCount++; } else { heardSpeech=true; silenceCount=0; }
+                  if(heardSpeech && silenceCount>=20 && Date.now()-silenceStart>1000){
                     clearInterval(silenceTimer); silenceTimer=null;
                     resetMic();
                     try{ if(mediaRecorder && mediaRecorder.state!=='inactive') mediaRecorder.stop(); }catch(e){}
@@ -1595,8 +1634,8 @@
                 }, 200);
               }
             }catch(e){}
-          }).catch(function(e){ voiceStatus.textContent=''; try{ console.error('StreetChat mic: cannot access microphone', e); }catch(err){} });
-        });
+          }).catch(function(e){ voiceStatus.textContent=''; voiceMode=false; paintTalk(); try{ console.error('StreetChat mic: cannot access microphone', e); }catch(err){} });
+        }
 
         /* ===== Chat answers (unchanged knowledge) ===== */
         /* Bot replies render a small markdown subset (bold, italic,
@@ -1828,7 +1867,7 @@
                 var block=r.data.questions.map(function(q,i){ return (i+1)+'. '+q; }).join('\n');
                 chatHistory.push({role:'assistant', content:block}); if(chatHistory.length>20) chatHistory=chatHistory.slice(-20);
                 finishBotMsg(pending, block, null);
-                if(viaVoice) speakText(block);
+                if(viaVoice && voiceMode) speakText(block, function(){ if(voiceMode) startListening(); });
                 return;
               }
               var reply=null;
@@ -1845,7 +1884,7 @@
               if(reply===null) reply = currentLang==='es' ? 'Lo siento, no pude obtener una respuesta ahora mismo. Inténtalo de nuevo en un momento.' : "Sorry, I couldn't get an answer right now. Try again in a bit.";
               chatHistory.push({role:'assistant', content:reply}); if(chatHistory.length>20) chatHistory=chatHistory.slice(-20);
               finishBotMsg(pending, reply, (r.data && Array.isArray(r.data.sources)) ? r.data.sources : null);
-              if(viaVoice) speakText(reply);
+              if(viaVoice && voiceMode) speakText(reply, function(){ if(voiceMode) startListening(); });
             });
           }
           send(1);

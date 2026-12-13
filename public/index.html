@@ -193,7 +193,9 @@
       .star-body{max-height:60vh; overflow:auto; line-height:1.55; font-size:.95rem}
       .star-body a{color:var(--accent-ink); font-weight:700}
       .star-btn{width:48px; height:48px; border-radius:0; border:1px solid var(--line); background:var(--surface); font-size:1.35rem; line-height:1; cursor:pointer; color:#9a9aa5; flex-shrink:0}
-      .copy-btn{display:block; margin-top:8px; padding:8px 14px; border-radius:0; border:1px solid var(--line); background:var(--surface); color:var(--muted); font-weight:700; cursor:pointer; min-height:40px}
+      .msg-actions{display:flex; gap:8px; margin-top:8px}
+      .copy-btn{display:inline-flex; align-items:center; justify-content:center; padding:8px 14px; border-radius:0; border:1px solid var(--line); background:var(--surface); color:var(--muted); font-weight:700; cursor:pointer; min-height:40px}
+      .speak-btn{padding:8px 12px}
       .star-btn.starred{background:#fff7cc; border-color:#e6c200; color:#b58900}
       @media (prefers-color-scheme:dark){ .star-btn.starred{background:#2a2400; color:#ffd60a} }
       :root[data-theme="dark"] .star-btn.starred{background:#2a2400; color:#ffd60a}
@@ -1406,11 +1408,34 @@
           a.onended=function(){ if(ttsEl===a) ttsEl=null; try{ URL.revokeObjectURL(url); }catch(e){} ttsPlaying=false; if(token===ttsToken) playNextTts(token); };
           var p=a.play(); if(p && p.catch) p.catch(function(){ ttsPlaying=false; if(token===ttsToken) playNextTts(token); });
         }
+        /* Spoken replies should sound like speech, not markup. Strip
+           every markdown marker so the voice never reads symbols aloud:
+           headings, bullets, tables, code, links, emphasis. */
+        function stripMarkdownForSpeech(text){
+          return String(text||'')
+            .replace(/```[^\n]*\n?/g,'')
+            .replace(/`([^`]+)`/g,'$1')
+            .replace(/!\[([^\]]*)\]\([^)]+\)/g,'$1')
+            .replace(/\[([^\]]+)\]\([^)]+\)/g,'$1')
+            .replace(/https?:\/\/\S+/g,'')
+            .replace(/^\s{0,3}#{1,6}\s+/gm,'')
+            .replace(/^\s{0,3}>\s?/gm,'')
+            .replace(/^\s*[-*+]\s+/gm,'')
+            .replace(/^\s*([-*_])(\s*\1){2,}\s*$/gm,'')
+            .replace(/^\s*\|?[\s:|-]+\|[\s:|-]*$/gm,'')
+            .replace(/\|/g,', ')
+            .replace(/\*\*([^*]+)\*\*/g,'$1')
+            .replace(/__([^_]+)__/g,'$1')
+            .replace(/(^|[^*\w])\*([^*]+)\*/g,'$1$2')
+            .replace(/(^|[^_\w])_([^_]+)_/g,'$1$2')
+            .replace(/~~([^~]+)~~/g,'$1')
+            .replace(/<[^>]+>/g,'')
+            .replace(/[ \t]+/g,' ')
+            .trim();
+        }
         function speakText(text){
+          text=stripMarkdownForSpeech(text);
           if(!text) return;
-          // Spoken replies should sound like speech, not markup: strip
-          // bold/italic markers and link syntax, drop bare URLs.
-          text=String(text).replace(/\*\*([^*]+)\*\*/g,'$1').replace(/(^|[^*\w])\*([^*]+)\*/g,'$1$2').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/https?:\/\/\S+/g,'');
           stopSpokenAudio();
           var token=ttsToken;
           // Sentence by sentence: the first sentence speaks as soon as
@@ -1642,9 +1667,19 @@
           }
           return html;
         }
-        function addCopyBtn(d, plain){
+        function addMsgActions(d, plain, raw){
           plain = (plain != null ? plain : d.innerText).trim();
           if(!plain) return;
+          var row=document.createElement('div'); row.className='msg-actions';
+          var sp=document.createElement('button');
+          sp.type='button'; sp.className='copy-btn speak-btn';
+          sp.innerHTML='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M4 9 v6 h4 l5 4 V5 L8 9 Z" fill="currentColor" stroke="none"/><path d="M16 9 a4 4 0 0 1 0 6"/><path d="M18.5 6.5 a8 8 0 0 1 0 11"/></svg>';
+          sp.setAttribute('aria-label', currentLang==='es' ? 'Escuchar esta respuesta' : 'Listen to this response');
+          sp.addEventListener('click', function(){
+            try{ if(!ttsCtx){ var AC=window.AudioContext||window.webkitAudioContext; if(AC) ttsCtx=new AC(); } if(ttsCtx && ttsCtx.state==='suspended') ttsCtx.resume(); }catch(e){}
+            speakText(raw != null ? raw : plain);
+          });
+          row.appendChild(sp);
           var b=document.createElement('button');
           b.type='button'; b.className='copy-btn';
           b.textContent = currentLang==='es' ? 'Copiar' : 'Copy';
@@ -1662,9 +1697,10 @@
               document.body.removeChild(ta);
             }
           });
-          d.appendChild(b);
+          row.appendChild(b);
+          d.appendChild(row);
         }
-        function addMsg(text, who){ var d=document.createElement('div'); d.className='msg '+who; if(who==='bot'){ d.innerHTML=renderMd(text); } else { d.textContent=text; } chatLog.appendChild(d); if(who==='bot') addCopyBtn(d); d.scrollIntoView({block:'nearest'}); return d; }
+        function addMsg(text, who){ var d=document.createElement('div'); d.className='msg '+who; if(who==='bot'){ d.innerHTML=renderMd(text); } else { d.textContent=text; } chatLog.appendChild(d); if(who==='bot') addMsgActions(d, null, text); d.scrollIntoView({block:'nearest'}); return d; }
         /* Waiting state: three small squares fading in sequence, one two
            three. No words — the app never says "waking up the server".
            finishBotMsg replaces the dots with the reply (rendered markdown). */
@@ -1701,7 +1737,7 @@
               d.appendChild(src);
             }
           }
-          addCopyBtn(d, plainReply);
+          addMsgActions(d, plainReply, text);
           d.scrollIntoView({block:'nearest'});
         }
         var chatHistory=[];

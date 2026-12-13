@@ -325,6 +325,8 @@
       .voice-panel .vp-row .btn{flex:1 1 130px}
       .voice-status{font-size:1.15rem; font-weight:700; color:var(--magenta); min-height:1.3em; margin-top:10px; line-height:1.45}
       .search-line{font-size:1.15rem; font-weight:700; color:var(--magenta); margin-left:8px}
+      .search-spin{display:inline-block; width:16px; height:16px; border:3px solid var(--line); border-top-color:var(--magenta); border-radius:0; vertical-align:-2px; animation:searchspin .8s linear infinite}
+      @keyframes searchspin{to{transform:rotate(360deg)}}
       .skip-btn{padding:10px 16px; border-radius:0; border:1px solid var(--line); background:var(--surface); color:var(--ink); font-weight:700; cursor:pointer; min-height:44px; margin-top:4px}
       .skip-btn[hidden]{display:none}
       @media (prefers-reduced-motion:no-preference){ .in-ask .mic-btn.listening svg{animation:micpulse 1.1s ease-in-out infinite} @keyframes micpulse{0%,100%{transform:scale(1)}50%{transform:scale(1.18)}} }
@@ -1162,47 +1164,9 @@
             }catch(e){ finish({reached:false, ok:false, status:0, data:null}); }
           });
         }
-        /* Chat POST that reads the streamed response: a 'searching'
-           message the moment the server's database search starts,
-           then the final 'reply' message with the usual payload.
-           Resolves in the same shape as apiPost. */
-        function chatPost(path, payload, onSearching){
-          return new Promise(function(resolve){
-            var settled=false;
-            function finish(v){ if(!settled){ settled=true; resolve(v); } }
-            var ctrl=null, timer=null;
-            try{
-              if(window.AbortController){ ctrl=new AbortController(); timer=window.setTimeout(function(){ try{ ctrl.abort(); }catch(e){} }, API_TIMEOUT_MS); }
-              fetch(API_BASE+path, { method:'POST', headers:{'Content-Type':'application/json'}, credentials:'include', body:JSON.stringify(payload||{}), signal:(ctrl?ctrl.signal:undefined) })
-                .then(function(res){
-                  if(!res.body || !res.body.getReader){
-                    return res.json().then(function(data){ if(timer) window.clearTimeout(timer); finish({reached:true, ok:res.ok, status:res.status, data:data}); })
-                      .catch(function(){ if(timer) window.clearTimeout(timer); finish({reached:true, ok:res.ok, status:res.status, data:null}); });
-                  }
-                  var reader=res.body.getReader(), dec=new TextDecoder(), buf='', final=null;
-                  function pump(){
-                    return reader.read().then(function(r){
-                      if(r.done){ if(timer) window.clearTimeout(timer); finish({reached:true, ok:res.ok && !!final, status:res.status, data:final}); return; }
-                      buf += dec.decode(r.value, {stream:true});
-                      var lines=buf.split('\n'); buf=lines.pop();
-                      lines.forEach(function(line){
-                        if(!line.trim()) return;
-                        var msg=null;
-                        try{ msg=JSON.parse(line); }catch(e){ return; }
-                        if(msg.type==='searching'){ if(onSearching) onSearching(); }
-                        else if(msg.type==='reply'){ final=msg; }
-                      });
-                      return pump();
-                    }).catch(function(){ if(timer) window.clearTimeout(timer); finish({reached:!!final, ok:!!final, status:res.status, data:final}); });
-                  }
-                  return pump();
-                })
-                .catch(function(){ if(timer) window.clearTimeout(timer); finish({reached:false, ok:false, status:0, data:null}); });
-            }catch(e){ finish({reached:false, ok:false, status:0, data:null}); }
-          });
-        }
-        /* One searching line per database search, round robin through
-           the five, in the app's chosen language. */
+        /* One searching line per turn, round robin through the five,
+           in the app's chosen language. UI only: shown when a reply
+           takes more than four seconds. */
         var SEARCH_LINES={
           en:['Looking for resources','Checking directory','Searching options','Gathering information','Locating services'],
           es:['Buscando recursos','Revisando el directorio','Buscando opciones','Reuniendo información','Localizando servicios']
@@ -1903,13 +1867,18 @@
           var pending=addTypingMsg();
           var payload={message:q, history:history, language:currentLang}; if(currentThreadId) payload.threadId=currentThreadId; if(atts.length) payload.attachments=atts; if(planningGoal) payload.planning=true;
           var path=anonMode ? '/api/chat-anon' : '/api/chat';
+          var searchLineShown=false;
           function send(remaining){
-            chatPost(path, payload, function(){
+            var searchTimer=setTimeout(function(){
+              if(searchLineShown) return;
+              searchLineShown=true;
               var line=SEARCH_LINES[currentLang][searchLineIdx % SEARCH_LINES[currentLang].length];
               searchLineIdx++;
-              pending.innerHTML=DOTS_HTML+'<span class="search-line">'+line+'…</span>';
+              pending.innerHTML='<span class="search-spin" aria-hidden="true"></span><span class="search-line">'+line+'…</span>';
               pending.scrollIntoView({block:'nearest'});
-            }).then(function(r){
+            }, 4000);
+            apiPost(path, payload).then(function(r){
+              clearTimeout(searchTimer);
               if(r.reached && r.ok && r.data && r.data.threadId) currentThreadId=r.data.threadId;
               if(planningGoal && r.data && r.data.orchestrator && Array.isArray(r.data.orchestrator.saved) && r.data.orchestrator.saved.indexOf('goal')>=0) planningGoal=false;
               if(r.reached && r.ok && r.data && Array.isArray(r.data.questions) && r.data.questions.length){

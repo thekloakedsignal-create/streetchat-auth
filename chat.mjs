@@ -403,7 +403,7 @@ function publicSources(chunks) {
  *   retrieval (plain conversation); gate carries the reason + scores;
  *   live carries the Tavily/re-fetch summary when retrieval ran.
  */
-export async function chat({ userId = null, message, history = [], topK = 8, category = null, env = null, attachments = [], language = 'en', planning = false, onSearch = null } = {}) {
+export async function chat({ userId = null, message, history = [], topK = 8, category = null, env = null, attachments = [], language = 'en', planning = false } = {}) {
   // attachments: already-normalized by normalizeAttachments() (the
   // webhook does that); anything not in that shape is dropped here.
   const atts = (Array.isArray(attachments) ? attachments : []).filter(
@@ -443,7 +443,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
   // model path below is kept only for turns carrying a photo, which
   // the agent model does not read.
   if (!hasImage) {
-    const agent = await runAgentTurn({ userId, message: effectiveMessage, history, env: envObj, language: lang, planning, onSearch });
+    const agent = await runAgentTurn({ userId, message: effectiveMessage, history, env: envObj, language: lang, planning });
     const reply = cleanReply(agent.reply);
     return {
       reply,

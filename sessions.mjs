@@ -1,12 +1,14 @@
 // StreetChat server-managed sessions — auth piece 2.
 // One table for web and SMS. The raw token is never stored: only its
-// SHA-256 hash. SMS sessions are temporary (30 min inactivity, 8 h absolute
-// max); web sessions live longer (default 30 days). All functions take the
+// SHA-256 hash. Both channels expire after 30 minutes of inactivity,
+// enforced here against last_seen_at in the database, so closing the
+// browser cannot keep a session alive. SMS also has an 8 h absolute max;
+// web sessions have a 30-day absolute cap. All functions take the
 // Neon serverless `sql` client, matching auth.mjs.
 import crypto from 'node:crypto';
 
 export const SMS_TTL_SECONDS = 8 * 60 * 60; // 8 hours absolute max
-export const SMS_INACTIVITY_SECONDS = 30 * 60; // 30 minutes of inactivity
+export const INACTIVITY_SECONDS = 30 * 60; // 30 minutes of inactivity, web and SMS
 export const WEB_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 
 function hashToken(token) {
@@ -26,25 +28,23 @@ function publicSession(row) {
   };
 }
 
-// Delete stale sessions matching `where` (a sql`` fragment is not possible
-// here, so callers inline the condition). A session is stale when it passed
-// its absolute expiry, or — for SMS — when it has been idle longer than
-// SMS_INACTIVITY_SECONDS. The comparison runs in the database so both
-// timestamps come from the same clock (no VM/DB clock-skew surprises).
+// Delete stale sessions. A session is stale when it passed its absolute
+// expiry, or when it has been idle longer than INACTIVITY_SECONDS, on
+// either channel. Only the session row (the login ticket) is deleted;
+// no user content is touched. The comparison runs in the database so
+// both timestamps come from the same clock (no VM/DB clock-skew surprises).
 async function deleteStaleByTokenHash(sql, tokenHash) {
   await sql`
     DELETE FROM sessions WHERE token_hash = ${tokenHash}
       AND (expires_at <= now()
-        OR (channel = 'sms'
-          AND last_seen_at < now() - (${SMS_INACTIVITY_SECONDS} || ' seconds')::interval))`;
+        OR last_seen_at < now() - (${INACTIVITY_SECONDS} || ' seconds')::interval)`;
 }
 
 async function deleteStaleByChannelKey(sql, channel, channelKey) {
   await sql`
     DELETE FROM sessions WHERE channel = ${channel} AND channel_key = ${channelKey}
       AND (expires_at <= now()
-        OR (channel = 'sms'
-          AND last_seen_at < now() - (${SMS_INACTIVITY_SECONDS} || ' seconds')::interval))`;
+        OR last_seen_at < now() - (${INACTIVITY_SECONDS} || ' seconds')::interval)`;
 }
 
 /**
@@ -67,7 +67,7 @@ export async function createSession(sql, { userId, channel, channelKey = null, t
 }
 
 /**
- * Validate a raw token: hash lookup, expiry, SMS inactivity. On success the
+ * Validate a raw token: hash lookup, expiry, inactivity. On success the
  * session's last_seen_at is touched. Returns { ok: true, session } or
  * { ok: false, reason }.
  */

@@ -269,9 +269,6 @@ export async function handleMenuApi({ sql, session, method, pathname, body }) {
           const isRemote = /^https?:\/\//.test(mediaUrl);
           if (!isData && !isRemote) return badRequest('media must be a data URL or an http(s) URL.');
           if (mediaKind === 'video' && !isRemote) return badRequest('video media must be a URL.');
-          if ((mediaKind === 'image' || mediaKind === 'audio') && !isData) {
-            return badRequest('image and audio media must be data URLs.');
-          }
           if (mediaBytes(mediaUrl) > MAX_MEDIA_BYTES) return badRequest('media is too large (5 MB max).');
         }
         const entry = await writeJournalEntry({ userId, entryText: text, entryType: 'session', source: 'user', mediaKind, mediaUrl });

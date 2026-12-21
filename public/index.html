@@ -15,6 +15,7 @@
       button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2rem; }
     </style>
     <style>
+      html { font-size: 109%; }
       :root {
         color-scheme: light dark;
         --magenta: #c400e8;
@@ -1562,7 +1563,10 @@
                 ask(r.data.text.trim(), null, true);
               } else {
                 try{ console.error('StreetChat mic: transcription failed', r.status); }catch(e){}
-                if(voiceMode) startListening();
+                if(voiceMode){
+                  voiceStatus.textContent = currentLang==='es' ? 'No te escuché. Inténtalo otra vez.' : "Didn't catch that. Try again.";
+                  setTimeout(function(){ if(voiceMode) startListening(); }, 1500);
+                }
               }
             });
           };
@@ -1636,7 +1640,7 @@
                   micAn.getByteTimeDomainData(micBuf);
                   var sum=0; for(var i=0;i<micBuf.length;i++){ var v=(micBuf[i]-128)/128; sum+=v*v; }
                   var rms=Math.sqrt(sum/micBuf.length);
-                  if(rms<0.02){ if(heardSpeech) silenceCount++; } else { heardSpeech=true; silenceCount=0; }
+                  if(rms<0.01){ if(heardSpeech) silenceCount++; } else { heardSpeech=true; silenceCount=0; }
                   if(heardSpeech && silenceCount>=20 && Date.now()-silenceStart>1000){
                     clearInterval(silenceTimer); silenceTimer=null;
                     resetMic();

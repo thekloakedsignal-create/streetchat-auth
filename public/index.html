@@ -938,6 +938,7 @@
             <li><span class="t">Medi-Cal rides (Modivcare)</span> — <a href="tel:+18336487528">1-833-648-7528</a><span class="d">Free rides to medical appointments with CalOptima Medi-Cal.</span></li>
             <li><span class="t">Pet boarding — HEART Safe Haven</span> — <a href="tel:+17149939193">(714) 993-9193</a><span class="d">Free temporary boarding so you don't have to give up your pet to get shelter or treatment.</span></li>
             <li><span class="t">211 Orange County</span> — <a href="tel:211">211</a><span class="d">Local help line for food, housing, and services.</span></li>
+            <li><span class="t">NAMI WarmLine</span> — <a href="tel:+17149916412">(714) 991-6412</a><span class="d">Peer support. Not a crisis line.</span></li>
           </ul>
           <input class="search-input" id="contactSearch" type="search" placeholder="Search contacts…" aria-label="Search contacts" />
           <div class="card" style="padding-top:6px; padding-bottom:6px"><div id="contactList"></div></div>
@@ -1250,6 +1251,7 @@
           if(name==='threads'){ loadThreads(); }
           if(name==='calendar'){ loadEvents(); }
           if(name==='profile'){ loadProfile(); }
+          if(name==='contacts'){ loadContacts(); }
         }
         document.querySelectorAll('#drawerNav .nav-item').forEach(function(btn){ btn.addEventListener('click', function(){ showView(btn.getAttribute('data-view')); }); });
 
@@ -2636,14 +2638,7 @@
         renderGoals();
 
         /* ===== Address Book ===== */
-        var contacts=[
-          {name:'OC Links', phone:'(855) 625-4657', tel:'+18556254657', role:'County behavioral health', note:'24/7 · Crisis help & treatment referrals'},
-          {name:'StreetChat by Text', phone:'(424) 267-3552', tel:'+14242673552', role:'Text StreetChat', note:'Any phone, no app needed'},
-          {name:'211 Orange County', phone:'211', tel:'211', role:'Local help line', note:'Food, housing & services'},
-          {name:'HEART Safe Haven', phone:'(714) 993-9193', tel:'+17149939193', role:'Pet boarding', note:'Free temporary boarding'},
-          {name:'OC Bus Info', phone:'(714) 636-7433', tel:'+17146367433', role:'Transit', note:'Routes & times'},
-          {name:'NAMI WarmLine', phone:'(714) 991-6412', tel:'+17149916412', role:'Peer support', note:'Not a crisis line'}
-        ];
+        var contacts=[];
         function renderContacts(q){
           q=(q||'').toLowerCase(); var list=document.getElementById('contactList'); list.innerHTML='';
           contacts.filter(function(c){ return !q || (c.name+' '+c.role+' '+c.note).toLowerCase().indexOf(q)!==-1; }).forEach(function(c){
@@ -2656,7 +2651,14 @@
           if(!list.children.length){ var e=document.createElement('div'); e.className='empty'; e.textContent='No contacts match that search.'; list.appendChild(e); }
         }
         document.getElementById('contactSearch').addEventListener('input', function(){ renderContacts(this.value.trim()); });
-        document.getElementById('contactForm').addEventListener('submit', function(e){ e.preventDefault(); var n=document.getElementById('contactName').value.trim(); var ph=document.getElementById('contactPhone').value.trim(); if(!n||!ph)return; contacts.unshift({name:n, phone:ph, tel:ph.replace(/[^0-9+]/g,''), role:document.getElementById('contactRole').value.trim()||'Contact', note:document.getElementById('contactNote').value.trim()}); this.reset(); renderContacts(''); document.getElementById('contactSearch').value=''; });
+        document.getElementById('contactForm').addEventListener('submit', function(e){ e.preventDefault(); var n=document.getElementById('contactName').value.trim(); var ph=document.getElementById('contactPhone').value.trim(); if(!n||!ph)return; var role=document.getElementById('contactRole').value.trim()||'Contact'; var note=document.getElementById('contactNote').value.trim(); contacts.unshift({name:n, phone:ph, tel:ph.replace(/[^0-9+]/g,''), role:role, note:note}); this.reset(); renderContacts(''); document.getElementById('contactSearch').value=''; if(signedIn){ apiPost('/api/contacts', {name:n, phone:ph, role:role, notes:note}).then(function(r){ if(r.reached && r.ok){ loadContacts(); } else { console.error('contact save failed', r.status); } }); } });
+        function loadContacts(){
+          if(!signedIn){ contacts=[]; renderContacts(''); return; }
+          apiGet('/api/contacts').then(function(r){
+            contacts=(r.reached && r.ok && r.data && Array.isArray(r.data.contacts)) ? r.data.contacts.map(function(c){ return {id:c.id, name:c.name||'', phone:c.phone||'', tel:String(c.phone||'').replace(/[^0-9+]/g,''), role:c.role||'Contact', note:c.notes||''}; }) : [];
+            renderContacts('');
+          });
+        }
         renderContacts('');
 
         /* ===== Calendar ===== */

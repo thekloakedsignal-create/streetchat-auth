@@ -49,7 +49,7 @@ export const MAX_ENTRY_CHARS = 2000;
 
 // Who wrote the entry: 'user' (the person themself) or 'model' (the AI's
 // own journal about them). The Journal tab shows only 'user'.
-export const SOURCES = ['user', 'model'];
+export const SOURCES = ['user', 'model', 'studio'];
 // Media kinds an entry may carry (a Journal photo upload, or an Art
 // Studio item saved to the journal).
 export const MEDIA_KINDS = ['image', 'audio', 'video'];
@@ -137,7 +137,7 @@ export async function writeJournalEntry({ userId = null, entryText, entryType = 
   // Media-only entries have no text to embed — and a data URL must never
   // be fed to the embedding model. Their embedding stays NULL, so the
   // journal search (which requires a non-NULL embedding) skips them.
-  const vec = text && source !== 'user' ? await embedText(text, envObj) : null;
+  const vec = text && source === 'model' ? await embedText(text, envObj) : null;
   const sql = getSql(envObj);
   const rows = await sql.query(
     `INSERT INTO journal_entries (user_id, entry_text, entry_type, source, media_kind, media_url, embedding)

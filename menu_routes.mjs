@@ -33,7 +33,7 @@ import {
 } from './menu.mjs';
 import { writeJournalEntry, MEDIA_KINDS, MAX_MEDIA_BYTES, mediaBytes } from './journals.mjs';
 
-const RESOURCES = new Set(['stars', 'goals', 'contacts', 'appointments', 'journal', 'profile', 'account']);
+const RESOURCES = new Set(['stars', 'goals', 'contacts', 'appointments', 'journal', 'studio', 'profile', 'account']);
 
 function ok(status, json) {
   return { handled: true, status, json };
@@ -237,11 +237,12 @@ export async function handleMenuApi({ sql, session, method, pathname, body }) {
     // returned here. POST writes the person's own entry AND embeds it, so
     // it enters the model memory (getJournalContext can retrieve it next
     // time they talk). Entries are newest first.
-    if (resource === 'journal') {
+    if (resource === 'journal' || resource === 'studio') {
       if (!id && m === 'GET') {
+        const source = resource === 'studio' ? 'studio' : 'user';
         const rows = await sql`
           SELECT id, entry_text, entry_type, media_kind, media_url, created_at
-          FROM journal_entries WHERE user_id = ${userId} AND source = 'user'
+          FROM journal_entries WHERE user_id = ${userId} AND source = ${source}
           ORDER BY created_at DESC LIMIT 50`;
         return ok(200, {
           entries: rows.map((r) => ({
@@ -271,7 +272,9 @@ export async function handleMenuApi({ sql, session, method, pathname, body }) {
           if (mediaKind === 'video' && !isRemote) return badRequest('video media must be a URL.');
           if (mediaBytes(mediaUrl) > MAX_MEDIA_BYTES) return badRequest('media is too large (5 MB max).');
         }
-        const entry = await writeJournalEntry({ userId, entryText: text, entryType: 'session', source: 'user', mediaKind, mediaUrl });
+        const destination = b?.destination === 'studio' ? 'studio' : 'user';
+        if (destination === 'studio' && !mediaUrl) return badRequest('studio saves need media.');
+        const entry = await writeJournalEntry({ userId, entryText: text, entryType: 'session', source: destination, mediaKind, mediaUrl });
         return ok(201, {
           ok: true,
           entry: { id: entry.id, entryType: entry.entryType, mediaKind: entry.mediaKind, mediaUrl: entry.mediaUrl, createdAt: entry.createdAt },

@@ -1242,6 +1242,7 @@
           closeDrawer(); window.scrollTo(0,0);
           if(name==='chat'){ insideInput.focus(); }
           if(name==='journal'){ loadJournal(); }
+          if(name==='studio'){ loadStudio(); }
           if(name==='documents'){ loadDocuments(); }
           if(name==='peer' && signedIn){ loadPeerModeration(); }
           if(name==='starred'){ loadStars(); }
@@ -2319,18 +2320,53 @@
            URL used for playback is not storable); video is saved as its
            signed result URL, which may expire. */
         function studioMediaBytes(u){ if(!u || u.indexOf('data:')!==0) return 0; var b64=(u.split(',')[1]||''); return Math.ceil(b64.length*3/4); }
+        function mediaSrc(u){
+          if(!u || u.indexOf('data:')!==0) return u;
+          var comma=u.indexOf(','); if(comma<0) return u;
+          var type=u.slice(5,comma).split(';')[0]||'application/octet-stream';
+          try{ return b64ToBlobUrl(u.slice(comma+1), type); }catch(e){ return u; }
+        }
         function addStudioSaveBtn(li, kind, mediaUrl, prompt, noteEl){
-          var b=document.createElement('button'); b.type='button'; b.className='btn'; b.textContent=(currentLang==='es'?'Guardar en el diario':'Save to journal');
-          b.addEventListener('click', function(){
-            if(b.disabled) return;
-            if(studioMediaBytes(mediaUrl) > 5*1024*1024){ if(noteEl) noteEl.textContent=(currentLang==='es'?'Ese archivo es demasiado grande para guardarlo (máx. 5 MB).':'That file is too large to save (5 MB max).'); return; }
-            b.disabled=true; b.textContent=(currentLang==='es'?'Guardando…':'Saving…');
-            apiPost('/api/journal', {entryText:prompt, mediaKind:kind, mediaUrl:mediaUrl}).then(function(r){
-              if(r.reached && r.ok){ b.textContent=(currentLang==='es'?'Guardado en el diario ✓':'Saved to journal ✓'); }
-              else { b.disabled=false; b.textContent=(currentLang==='es'?'Guardar en el diario':'Save to journal'); if(noteEl) noteEl.textContent=(currentLang==='es'?'No se pudo guardar en el diario. Inténtalo de nuevo.':'Could not save to your journal. Try again.'); }
+          function makeBtn(label, savedLabel, destination){
+            var b=document.createElement('button'); b.type='button'; b.className='btn'; b.textContent=label;
+            b.addEventListener('click', function(){
+              if(b.disabled) return;
+              if(studioMediaBytes(mediaUrl) > 5*1024*1024){ if(noteEl) noteEl.textContent=(currentLang==='es'?'Ese archivo es demasiado grande para guardarlo (máx. 5 MB).':'That file is too large to save (5 MB max).'); return; }
+              b.disabled=true; b.textContent=(currentLang==='es'?'Guardando…':'Saving…');
+              apiPost('/api/journal', {entryText:prompt, mediaKind:kind, mediaUrl:mediaUrl, destination:destination}).then(function(r){
+                if(r.reached && r.ok){ b.textContent=savedLabel; }
+                else { b.disabled=false; b.textContent=label; if(noteEl) noteEl.textContent=(currentLang==='es'?'No se pudo guardar. Inténtalo de nuevo.':'Could not save. Try again.'); }
+              });
             });
-          });
-          li.appendChild(b);
+            li.appendChild(b);
+          }
+          if(kind==='image'){
+            makeBtn(currentLang==='es'?'Guardar en el Studio':'Save to Studio', currentLang==='es'?'Guardado en el Studio ✓':'Saved to Studio ✓', 'studio');
+            makeBtn(currentLang==='es'?'Guardar en el diario':'Save to journal', currentLang==='es'?'Guardado en el diario ✓':'Saved to journal ✓', 'user');
+          } else {
+            makeBtn(currentLang==='es'?'Guardar':'Save', currentLang==='es'?'Guardado ✓':'Saved ✓', 'studio');
+          }
+        }
+        var studioLoaded=false;
+        function loadStudio(){
+          if(!signedIn || studioLoaded) return;
+          studioLoaded=true;
+          fetch(API_BASE+'/api/studio', {credentials:'include'}).then(function(res){
+            return res.json().catch(function(){ return null; });
+          }).then(function(data){
+            if(!data || !Array.isArray(data.entries)) return;
+            var queues={image:'imageQueue', audio:'musicQueue', video:'videoQueue'};
+            data.entries.slice().reverse().forEach(function(en){
+              var ul=document.getElementById(queues[en.mediaKind]||''); if(!ul || !en.mediaUrl) return;
+              var li=document.createElement('li'); var el;
+              if(en.mediaKind==='image'){ el=document.createElement('img'); el.alt=en.entryText||'Saved image'; }
+              else if(en.mediaKind==='audio'){ el=document.createElement('audio'); el.controls=true; el.preload='none'; }
+              else { el=document.createElement('video'); el.controls=true; el.preload='none'; }
+              el.src=mediaSrc(en.mediaUrl); el.style.width='100%'; el.style.display='block'; li.appendChild(el);
+              if(en.entryText){ var d=document.createElement('div'); d.textContent=en.entryText; li.appendChild(d); }
+              ul.prepend(li);
+            });
+          }).catch(function(){ studioLoaded=false; });
         }
         // Studio prompt wand: appears once the person types an idea;
         // tapping it has StreetChat write the detailed prompt into the
@@ -2379,9 +2415,9 @@
             var d=document.createElement('article'); d.className='entry';
             var t=document.createElement('time'); t.textContent=journalWhen(en.createdAt);
             d.appendChild(t);
-            if(en.mediaKind==='image' && en.mediaUrl){ var img=document.createElement('img'); img.src=en.mediaUrl; img.alt=en.entryText||'Journal photo'; img.style.width='100%'; img.style.display='block'; d.appendChild(img); }
-            else if(en.mediaKind==='audio' && en.mediaUrl){ var au=document.createElement('audio'); au.controls=true; au.src=en.mediaUrl; au.style.width='100%'; au.style.display='block'; d.appendChild(au); }
-            else if(en.mediaKind==='video' && en.mediaUrl){ var v=document.createElement('video'); v.controls=true; v.src=en.mediaUrl; v.style.width='100%'; v.style.display='block'; d.appendChild(v); }
+            if(en.mediaKind==='image' && en.mediaUrl){ var img=document.createElement('img'); img.src=mediaSrc(en.mediaUrl); img.alt=en.entryText||'Journal photo'; img.style.width='100%'; img.style.display='block'; d.appendChild(img); }
+            else if(en.mediaKind==='audio' && en.mediaUrl){ var au=document.createElement('audio'); au.controls=true; au.preload='none'; au.src=mediaSrc(en.mediaUrl); au.style.width='100%'; au.style.display='block'; d.appendChild(au); }
+            else if(en.mediaKind==='video' && en.mediaUrl){ var v=document.createElement('video'); v.controls=true; v.preload='none'; v.src=mediaSrc(en.mediaUrl); v.style.width='100%'; v.style.display='block'; d.appendChild(v); }
             if(en.entryText){ var p=document.createElement('p'); p.textContent=en.entryText; d.appendChild(p); }
             list.appendChild(d);
           });

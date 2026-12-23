@@ -1883,7 +1883,7 @@
               searchLineIdx++;
               pending.innerHTML='<span class="search-spin" aria-hidden="true"></span><span class="search-line">'+line+'…</span>';
               pending.scrollIntoView({block:'nearest'});
-            }, 4000);
+            }, 6000);
             apiPost(path, payload).then(function(r){
               clearTimeout(searchTimer);
               if(r.reached && r.ok && r.data && r.data.threadId) currentThreadId=r.data.threadId;

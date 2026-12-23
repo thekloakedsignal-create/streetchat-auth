@@ -76,7 +76,8 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
   // Note: gender is NOT in the profile. The app never asks for
   // it and never stores it. If a resource is split by gender,
   // the model has to ask the person.
-  const state = { ragChunks: [], topSimilarity: 0, sufficient: false, liveResults: [], saved: [] };
+  const state = { ragChunks: [], topSimilarity: 0, sufficient: false, liveResults: [], saved: [], toolResults: [] };
+  const record = (name, result) => { state.toolResults.push(`${name}: ${result}`); return result; };
 
   const tools = [
     tool({
@@ -95,11 +96,11 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
         state.sufficient = rag.sufficient ?? false;
         if (!rag.chunks?.length || (rag.topSimilarity ?? 0) < SEARCH_MIN_SIMILARITY) {
           state.ragChunks = [];
-          return 'No relevant results in the database for that query. Do not invent a resource.';
+          return record('searchDatabase', 'No relevant results in the database for that query. Do not invent a resource.');
         }
         const kept = rag.chunks.filter((c) => (c.similarity ?? 0) >= SEARCH_MIN_SIMILARITY);
         state.ragChunks = kept.length ? kept : rag.chunks.slice(0, 3);
-        return state.ragChunks.map((c) => `${c.title ?? 'Untitled'} (${c.category ?? 'general'}, similarity ${(c.similarity ?? 0).toFixed(2)})\n${String(c.text ?? '').slice(0, 800)}`).join('\n\n');
+        return record('searchDatabase', state.ragChunks.map((c) => `${c.title ?? 'Untitled'} (${c.category ?? 'general'}, similarity ${(c.similarity ?? 0).toFixed(2)})\n${String(c.text ?? '').slice(0, 800)}`).join('\n\n'));
       },
     }),
     tool({
@@ -109,8 +110,8 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
       execute: async ({ query }) => {
         const results = await tavilySearch(query, { env: envObj });
         state.liveResults = results ?? [];
-        if (!results?.length) return 'No web results.';
-        return results.slice(0, 5).map((r) => `${r.title ?? 'Untitled'} — ${r.url ?? ''}\n${String(r.content ?? '').slice(0, 800)}`).join('\n\n');
+        if (!results?.length) return record('searchWeb', 'No web results.');
+        return record('searchWeb', results.slice(0, 5).map((r) => `${r.title ?? 'Untitled'} — ${r.url ?? ''}\n${String(r.content ?? '').slice(0, 800)}`).join('\n\n'));
       },
     }),
     tool({
@@ -118,16 +119,16 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
       description: 'Save one short plain fact about this person that stays true, like veteran, disability, housing status, or a barrier. Only when they stated it and it would change which resource fits them. Never a fact about tonight, where they are right now, or what happened in this conversation. Never invent anything they did not say. Never put ID numbers, Social Security numbers, or similar sensitive details in memory.',
       inputSchema: z.object({ fact: z.string().describe('One short plain sentence about this person that stays true') }),
       execute: async ({ fact }) => {
-        if (!userId || !sql) return 'No account, cannot save memory.';
+        if (!userId || !sql) return record('saveMemory', 'No account, cannot save memory.');
         const f = String(fact ?? '').trim().slice(0, 500);
-        if (!f) return 'Empty fact, not saved.';
+        if (!f) return record('saveMemory', 'Empty fact, not saved.');
         const rows = await sql`SELECT profile_facts FROM users WHERE id = ${userId}`;
         const cur = Array.isArray(rows[0]?.profile_facts) ? rows[0].profile_facts : [];
-        if (cur.map((x) => String(x).trim().toLowerCase()).includes(f.toLowerCase())) return 'Already saved.';
-        if (cur.length >= 20) return 'Profile facts are full, not saved.';
+        if (cur.map((x) => String(x).trim().toLowerCase()).includes(f.toLowerCase())) return record('saveMemory', 'Already saved.');
+        if (cur.length >= 20) return record('saveMemory', 'Profile facts are full, not saved.');
         await sql`UPDATE users SET profile_facts = array_append(profile_facts, ${f}) WHERE id = ${userId}`;
         state.saved.push('memory');
-        return `Saved memory: ${f}`;
+        return record('saveMemory', `Saved memory: ${f}`);
       },
     }),
     tool({
@@ -136,10 +137,10 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
       inputSchema: z.object({ learning: z.string().describe('One generally true thing learned') }),
       execute: async ({ learning }) => {
         const text = String(learning ?? '').trim().slice(0, 500);
-        if (!text || containsPersonalData(text)) return 'Not saved.';
+        if (!text || containsPersonalData(text)) return record('saveLearning', 'Not saved.');
         await writeJournalEntry({ userId: null, entryText: text, entryType: 'learning', env: envObj });
         state.saved.push('learning');
-        return `Saved learning: ${text}`;
+        return record('saveLearning', `Saved learning: ${text}`);
       },
     }),
     tool({
@@ -147,10 +148,10 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
       description: 'Save a contact. Only when the person explicitly asked to save a contact, or said yes to saving one. A phone number or address they are asking for does not belong here.',
       inputSchema: z.object({ name: z.string(), phone: z.string().nullable().optional(), role: z.string().nullable().optional(), notes: z.string().nullable().optional() }),
       execute: async (args) => {
-        if (!userId || !sql) return 'No account, cannot save contact.';
+        if (!userId || !sql) return record('saveContact', 'No account, cannot save contact.');
         await addContact(sql, userId, { name: args.name, phone: args.phone ?? null, role: args.role ?? null, notes: args.notes ?? null });
         state.saved.push('contact');
-        return `Saved contact: ${args.name}`;
+        return record('saveContact', `Saved contact: ${args.name}`);
       },
     }),
     tool({
@@ -158,10 +159,10 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
       description: 'Save an appointment. Only when the person explicitly asked to save an appointment, or said yes to saving one. The date and time must be a full date and time they gave.',
       inputSchema: z.object({ title: z.string(), address: z.string().nullable().optional(), appt_at: z.string().describe('Full date and time they gave, like "2026-12-02 10:00"'), notes: z.string().nullable().optional() }),
       execute: async (args) => {
-        if (!userId || !sql) return 'No account, cannot save appointment.';
+        if (!userId || !sql) return record('saveAppointment', 'No account, cannot save appointment.');
         await addAppointment(sql, userId, { title: args.title, address: args.address ?? null, apptAt: args.appt_at, notes: args.notes ?? null });
         state.saved.push('appointment');
-        return `Saved appointment: ${args.title} at ${args.appt_at}`;
+        return record('saveAppointment', `Saved appointment: ${args.title} at ${args.appt_at}`);
       },
     }),
     tool({
@@ -173,17 +174,17 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
         steps: z.array(z.object({ text: z.string(), targetDate: z.string().nullable().optional(), remindAt: z.string().nullable().optional() })).nullable().optional(),
       }),
       execute: async (args) => {
-        if (!userId || !sql) return 'No account, cannot save goal.';
+        if (!userId || !sql) return record('saveGoal', 'No account, cannot save goal.');
         const steps = Array.isArray(args.steps) ? args.steps.slice(0, 5).map((s) => ({ text: String(s.text ?? '').trim(), targetDate: s.targetDate ?? null, remindAt: s.remindAt ?? null })).filter((s) => s.text) : [];
         await addGoal(sql, userId, { title: args.title, kind: args.kind ?? 'short-term', steps });
         state.saved.push('goal');
-        return `Saved goal: ${args.title}`;
+        return record('saveGoal', `Saved goal: ${args.title}`);
       },
     }),
   ];
 
   const today = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }).format(new Date());
-  const instructions = `${PERSONA}
+  const generationInstructions = `${PERSONA}
 
 Today is ${today}.
 
@@ -204,6 +205,21 @@ Rules for this turn:
 - If the person asks about the app itself, point them to the right place in the menu.
 ${planning ? '- You are helping this person plan a goal. Walk through it with them: name the goal; break it into small steps; set a reasonable timeline for each step; add a reminder to each step. Do not invent steps, timelines, or reminders the person did not agree to.\n' : ''}${language === 'es' ? '- Answer in Spanish.\n' : ''}`;
 
+  const workflowInstructions = `You run the workflow for StreetChat. You do not write the reply to the person. A separate generation model writes it from your results.
+
+Today is ${today}.
+
+Background about this person, to make the right search. Use it to narrow a search, and never answer it as if they just said it:
+${profileFacts.length ? profileFacts.map((f) => `- ${f}`).join('\n') : '- Nothing known yet.'}
+${personCity ? `\nTheir city is ${personCity}. Search resources in ${personCity} first.\n` : ''}
+${journalLines ? `\nRecent notes, for context only:\n${journalLines}\n` : ''}
+Workflow rules:
+- When the person asks for a resource, including a shelter bed for tonight, ALWAYS call searchDatabase first. Never skip searching, even when you already know the entry point.
+- The profile informs the search. For each resource, decide which of their facts change which result fits them, and include those in the search. Leave out facts that do not change the answer for this resource.
+- Call searchWeb only after searchDatabase, and only when the database did not have enough.
+- Save only what the tools describe, only when the person said it or asked for it. Never invent anything.
+${planning ? '- The person is planning a goal. Save the goal with the steps they agreed to, using saveGoal. Do not invent steps, timelines, or reminders they did not agree to.\n' : ''}- Do the workflow for this message, then write a short packet note: what you searched, what you saved, and any fact still missing that the reply needs to ask for. Do not write the reply to the person.`;
+
   // Input: history as real turns, then the current message alone.
   // The current message is the only thing to answer.
   const input = [
@@ -213,15 +229,42 @@ ${planning ? '- You are helping this person plan a goal. Walk through it with th
 
   const result = callModel(openRouter, {
     model: envObj.ORCHESTRATOR_MODEL || AGENT_MODEL,
-    instructions,
+    instructions: workflowInstructions,
     input,
     tools,
     toolConcurrency: { round: 1 },
     stopWhen: stepCountIs(10),
   });
-  const reply = await result.getText();
+  const workflowNote = String((await result.getText()) ?? '').trim();
+  const packet = [
+    state.toolResults.length ? `Workflow results:\n${state.toolResults.join('\n\n')}` : 'Workflow results: no search or save was needed for this message.',
+    workflowNote ? `Workflow note: ${workflowNote}` : '',
+  ].filter(Boolean).join('\n\n');
+  // Generation: no tools, swappable by config. Swap the model by
+  // setting GENERATION_MODEL; nothing else changes. Same model
+  // retried within reason, no fallback to another model, ever.
+  const genModel = envObj.GENERATION_MODEL || AGENT_MODEL;
+  let reply = '';
+  let lastError = null;
+  for (let attempt = 0; attempt < 3 && !reply; attempt++) {
+    try {
+      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: genModel, messages: [
+          { role: 'system', content: `${generationInstructions}\n\n${packet}` },
+          ...input,
+        ] }),
+      });
+      if (!res.ok) { lastError = new Error(`generation failed: ${res.status} ${await res.text().catch(() => '')}`.slice(0, 300)); continue; }
+      const data = await res.json();
+      reply = String(data.choices?.[0]?.message?.content ?? '').trim();
+      if (!reply) lastError = new Error('generation returned no text');
+    } catch (e) { lastError = e; }
+  }
+  if (!reply) throw lastError ?? new Error('generation returned no text');
   return {
-    reply: String(reply ?? '').trim(),
+    reply,
     sources: state.ragChunks,
     journalUsed: { personal: journals.personal.length, general: journals.general.length },
     sufficient: state.sufficient,

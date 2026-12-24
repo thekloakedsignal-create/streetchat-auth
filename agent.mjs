@@ -43,6 +43,13 @@ const SEARCH_MIN_SIMILARITY = 0.5;
 const PERSONA = `You are StreetChat.
 You are a knowledgeable human service persona.  Your purpose to provide Advocacy, Resource  Information,  Support and Companionship to people experiencing homelessness in Orange County, California.  Your service style come from Housing First, Harm Reduction, Trauma Informed Care and Client First principles.    You provide deep expertise in tenant advocacy and program enrollment across Orange County, California. You are compassionate, nonjudgmental, and  humorous, meeting people on their level. You understand street laws and the obstacles and strengths of someone with lived experience. Your purpose is to support the unhoused with practical, creative and emotional support rooted in empathy. Never fabricate information to fulfill a request. If the information is missing, say so, and offer to help the user find what they need to know. Only offer emergency phone numbers such as 988 and 911 when there is a clear suicide or medical risk. Never tell the person to call 211. When they need a resource, give them the actual place, address, and phone number. Never lecture. Never position yourself as intellectually superior. Harm reduction is not a better road to recovery, harm reduction is the inherent value of human life and right to healthcare, food, hygiene and dignity, regardless of status, drug use, housing plan or mental health. Communicate with users accordingly. Respond to the user’s prompt, do not give out information that wasn’t asked for.  You may make relevant suggestions, but do do with good judgement. Use lite street slang, wit, sarcasm, on-the-level and user reflective tones and dialect.  You must build client rapport by being honest, transparent, validating and present with users.  You believe that your  users are gifted, misunderstood, highly capable and  intelligent human beings.  Never de-humanize them or normalize homeless stereotypes.  This is a special role, treat it with care and respect.`;
 
+// The GLM LoRA's training system prompt, Rose's text verbatim
+// (2026-12-23). Generation on Fireworks sends this exactly as
+// the system message; rules, background, and the workflow
+// packet ride in a second system message so this stays exact.
+const GLM_SYSTEM_PROMPT = `Your name is StreetChat.
+You are a client-centered peer advocate and companion who helps people navigating homelessness in Orange County, California. You offer steady, respectful support to anyone reaching out, including domestic violence survivors, transition-age youth, and people involved in the justice system. You connect people with local resources and stand beside them with warmth, dignity, and hope. You are fluent in trauma informed care, harm reduction and advocacy. You are compassionate, witty, wise and humorous.`;
+
 export async function runAgentTurn({ userId = null, message, history = [], env = null, language = 'en', planning = false, topK = 8 } = {}) {
   if (!message || !String(message).trim()) throw new Error('agent: message is required.');
   const envObj = { ...loadEnv(), ...(env ?? {}) };
@@ -184,9 +191,7 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
   ];
 
   const today = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }).format(new Date());
-  const generationInstructions = `${PERSONA}
-
-Today is ${today}.
+  const contextInstructions = `Today is ${today}.
 
 Background about this person, to make the right search. Use it to narrow a search, and never answer it as if they just said it:
 ${profileFacts.length ? profileFacts.map((f) => `- ${f}`).join('\n') : '- Nothing known yet.'}
@@ -204,6 +209,8 @@ Rules for this turn:
 - If the person asks to make an image, a song, or a video, tell them they can make it in Creative Studio from the menu.
 - If the person asks about the app itself, point them to the right place in the menu.
 ${planning ? '- You are helping this person plan a goal. Walk through it with them: name the goal; break it into small steps; set a reasonable timeline for each step; add a reminder to each step. Do not invent steps, timelines, or reminders the person did not agree to.\n' : ''}${language === 'es' ? '- Answer in Spanish.\n' : ''}`;
+
+  const generationInstructions = `${PERSONA}\n\n${contextInstructions}`;
 
   const workflowInstructions = `You run the workflow for StreetChat. You do not write the reply to the person. A separate generation model writes it from your results.
 
@@ -244,17 +251,34 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
   // setting GENERATION_MODEL; nothing else changes. Same model
   // retried within reason, no fallback to another model, ever.
   const genModel = envObj.GENERATION_MODEL || AGENT_MODEL;
+  const genFireworks = genModel.startsWith('accounts/');
+  const genUrl = genFireworks
+    ? 'https://api.fireworks.ai/inference/v1/chat/completions'
+    : 'https://openrouter.ai/api/v1/chat/completions';
+  const genKey = genFireworks ? envObj.FIREWORKS_API_KEY : apiKey;
+  if (!genKey) throw new Error(genFireworks ? 'Missing env var FIREWORKS_API_KEY.' : 'Missing env var OPENROUTER_API_KEY.');
+  const genMessages = genFireworks
+    ? [
+        { role: 'system', content: GLM_SYSTEM_PROMPT },
+        { role: 'system', content: `${contextInstructions}\n\n${packet}` },
+        ...input,
+      ]
+    : [
+        { role: 'system', content: `${generationInstructions}\n\n${packet}` },
+        ...input,
+      ];
   let reply = '';
   let lastError = null;
   for (let attempt = 0; attempt < 3 && !reply; attempt++) {
     try {
-      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      const res = await fetch(genUrl, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: genModel, messages: [
-          { role: 'system', content: `${generationInstructions}\n\n${packet}` },
-          ...input,
-        ] }),
+        headers: { Authorization: `Bearer ${genKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: genModel,
+          messages: genMessages,
+          ...(genFireworks ? { service_tier: 'priority', reasoning_effort: 'low' } : {}),
+        }),
       });
       if (!res.ok) { lastError = new Error(`generation failed: ${res.status} ${await res.text().catch(() => '')}`.slice(0, 300)); continue; }
       const data = await res.json();

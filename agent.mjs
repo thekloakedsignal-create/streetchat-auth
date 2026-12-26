@@ -72,6 +72,7 @@ async function ensureAdapterLoaded(genModel, genKey) {
 }
 
 export async function runAgentTurn({ userId = null, message, history = [], env = null, language = 'en', planning = false, topK = 8 } = {}) {
+  const turnStartedAt = Date.now();
   if (!message || !String(message).trim()) throw new Error('agent: message is required.');
   const envObj = { ...loadEnv(), ...(env ?? {}) };
   const apiKey = envObj.OPENROUTER_API_KEY;
@@ -290,6 +291,29 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     } catch (e) { lastError = e; }
   }
   if (!reply) throw lastError ?? new Error('generation returned no text');
+  console.log(JSON.stringify({
+    ts: new Date().toISOString(),
+    event: 'agent_turn',
+    anonymous: !userId,
+    selectedLanguage: language === 'es' ? 'es' : 'en',
+    workflowModel: envObj.ORCHESTRATOR_MODEL || AGENT_MODEL,
+    generationModel: genModel,
+    profileFactCount: profileFacts.length,
+    journalCounts: { personal: journals.personal.length, general: journals.general.length },
+    historyTurns: input.length - 1,
+    toolsRun: state.toolResults.map((r) => String(r).split(':')[0]),
+    databaseResults: state.ragChunks.length,
+    webResults: state.liveResults.length,
+    saved: state.saved,
+    markedLanguage: marked.includes('Responde en español.') ? 'es' : marked.includes('Respond in English.') ? 'en' : null,
+    markedMenuFeatures: marked.filter((l) => l.startsWith('Menu feature:')).map((l) => l.replace(/^Menu feature:\s*/, '')),
+    markedMissingFact: marked.some((l) => l.startsWith('Missing fact:')),
+    markedIncludeCount: marked.length,
+    workflowNoteChars: workflowNote.length,
+    packetChars: packet.length,
+    replyChars: reply.length,
+    durationMs: Date.now() - turnStartedAt,
+  }));
   return {
     reply,
     sources: state.ragChunks,

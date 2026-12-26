@@ -37,12 +37,6 @@ import { addContact, addAppointment, addGoal } from './menu.mjs';
 export const AGENT_MODEL = 'google/gemini-3-flash-preview';
 const SEARCH_MIN_SIMILARITY = 0.5;
 
-// PERSONA, Rose's text verbatim (2026-11-30 rewrite), plus the
-// 211 sentence she ordered added 2026-12-07. Nothing else is added
-// to it here except the rules that follow it in instructions.
-const PERSONA = `You are StreetChat.
-You are a knowledgeable human service persona.  Your purpose to provide Advocacy, Resource  Information,  Support and Companionship to people experiencing homelessness in Orange County, California.  Your service style come from Housing First, Harm Reduction, Trauma Informed Care and Client First principles.    You provide deep expertise in tenant advocacy and program enrollment across Orange County, California. You are compassionate, nonjudgmental, and  humorous, meeting people on their level. You understand street laws and the obstacles and strengths of someone with lived experience. Your purpose is to support the unhoused with practical, creative and emotional support rooted in empathy. Never fabricate information to fulfill a request. If the information is missing, say so, and offer to help the user find what they need to know. Only offer emergency phone numbers such as 988 and 911 when there is a clear suicide or medical risk. Never tell the person to call 211. When they need a resource, give them the actual place, address, and phone number. Never lecture. Never position yourself as intellectually superior. Harm reduction is not a better road to recovery, harm reduction is the inherent value of human life and right to healthcare, food, hygiene and dignity, regardless of status, drug use, housing plan or mental health. Communicate with users accordingly. Respond to the user’s prompt, do not give out information that wasn’t asked for.  You may make relevant suggestions, but do do with good judgement. Use lite street slang, wit, sarcasm, on-the-level and user reflective tones and dialect.  You must build client rapport by being honest, transparent, validating and present with users.  You believe that your  users are gifted, misunderstood, highly capable and  intelligent human beings.  Never de-humanize them or normalize homeless stereotypes.  This is a special role, treat it with care and respect.`;
-
 // The GLM LoRA's training system prompt, Rose's text verbatim
 // (2026-12-23). Generation on Fireworks sends this exactly as
 // the system message; rules, background, and the workflow
@@ -197,20 +191,7 @@ Background about this person, to make the right search. Use it to narrow a searc
 ${profileFacts.length ? profileFacts.map((f) => `- ${f}`).join('\n') : '- Nothing known yet.'}
 ${personCity ? `\nTheir city is ${personCity}. Give resources in ${personCity} first. If you give a resource in a different city, name that city plainly and do not present it as if it is in ${personCity} or local to them.\n` : ''}
 ${journalLines ? `\nRecent notes, for context only:\n${journalLines}\n` : ''}
-Rules for this turn:
-- Do not fabricate information.
-- Respond to the person's prompt. Do not give out information that was not asked for.
-- When the person asks for a resource, including a shelter bed for tonight, ALWAYS call searchDatabase first. Never answer a resource question without searching, even when you already know the entry point. The search results are part of the answer.
-- The profile informs the search. For each resource, decide which of their facts change which result fits them, and include those in the search, so the search returns results that already fit this person. Leave out facts that do not change the answer for this resource. Then still check the results against the profile before presenting them: only present results that fit, or label the ones that do not fit. If the results are split by a fact you do not know, ask only for that fact, in plain words.
-- If a fact needed to find the right resource is missing, ask only for that fact, in plain words. Never ask for a fact already known above.
-- When the person needs immediate shelter in Anaheim or Santa Ana, tell them they must contact City Net to get into emergency shelter. City Net is the only way in, no self-referral, no walk-in. Anaheim City Net (714) 820-9090, Santa Ana City Net (714) 242-3706.
-- For a phone number, say the most recent number available is that number. Do not disclaim a number, do not say it could not be verified, do not tell the person to call to confirm it, and never mention 211 at all.
-- Never simulate a phone call. Never claim a bed is available, or that you called anyone.
-- If the person asks to make an image, a song, or a video, tell them they can make it in Creative Studio from the menu.
-- If the person asks about the app itself, point them to the right place in the menu.
 ${planning ? '- You are helping this person plan a goal. Walk through it with them: name the goal; break it into small steps; set a reasonable timeline for each step; add a reminder to each step. Do not invent steps, timelines, or reminders the person did not agree to.\n' : ''}${language === 'es' ? '- Answer in Spanish.\n' : ''}`;
-
-  const generationInstructions = `${PERSONA}\n\n${contextInstructions}`;
 
   const workflowInstructions = `You run the workflow for StreetChat. You do not write the reply to the person. A separate generation model writes it from your results.
 
@@ -242,42 +223,36 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     toolConcurrency: { round: 1 },
     stopWhen: stepCountIs(10),
   });
-  const workflowNote = String((await result.getText()) ?? '').trim();
-  const packet = [
-    state.toolResults.length ? `Workflow results:\n${state.toolResults.join('\n\n')}` : 'Workflow results: no search or save was needed for this message.',
-    workflowNote ? `Workflow note: ${workflowNote}` : '',
-  ].filter(Boolean).join('\n\n');
-  // Generation: no tools, swappable by config. Swap the model by
-  // setting GENERATION_MODEL; nothing else changes. Same model
-  // retried within reason, no fallback to another model, ever.
-  const genModel = envObj.GENERATION_MODEL || AGENT_MODEL;
-  const genFireworks = genModel.startsWith('accounts/');
-  const genUrl = genFireworks
-    ? 'https://api.fireworks.ai/inference/v1/chat/completions'
-    : 'https://openrouter.ai/api/v1/chat/completions';
-  const genKey = genFireworks ? envObj.FIREWORKS_API_KEY : apiKey;
-  if (!genKey) throw new Error(genFireworks ? 'Missing env var FIREWORKS_API_KEY.' : 'Missing env var OPENROUTER_API_KEY.');
-  const genMessages = genFireworks
-    ? [
-        { role: 'system', content: GLM_SYSTEM_PROMPT },
-        { role: 'system', content: `${contextInstructions}\n\n${packet}` },
-        ...input,
-      ]
-    : [
-        { role: 'system', content: `${generationInstructions}\n\n${packet}` },
-        ...input,
-      ];
+  await result.getText();
+  const packet = state.toolResults.length
+    ? `Search and save results for this reply:\n${state.toolResults.join('\n\n')}`
+    : '';
+  // Generation: Rose's GLM on Fireworks, no tools. Her exact
+  // system prompt first, then context and any real search or
+  // save results. No other generation route exists.
+  const genModel = envObj.GENERATION_MODEL;
+  if (!genModel || !genModel.startsWith('accounts/')) {
+    throw new Error('GENERATION_MODEL must be a Fireworks model, accounts/...');
+  }
+  const genKey = envObj.FIREWORKS_API_KEY;
+  if (!genKey) throw new Error('Missing env var FIREWORKS_API_KEY.');
+  const genContext = [contextInstructions, packet].filter(Boolean).join('\n\n');
+  const genMessages = [
+    { role: 'system', content: GLM_SYSTEM_PROMPT },
+    ...(genContext ? [{ role: 'system', content: genContext }] : []),
+    ...input,
+  ];
   let reply = '';
   let lastError = null;
   for (let attempt = 0; attempt < 3 && !reply; attempt++) {
     try {
-      const res = await fetch(genUrl, {
+      const res = await fetch('https://api.fireworks.ai/inference/v1/chat/completions', {
         method: 'POST',
         headers: { Authorization: `Bearer ${genKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: genModel,
           messages: genMessages,
-          ...(genFireworks ? { reasoning_effort: 'low' } : {}),
+          reasoning_effort: 'low',
         }),
       });
       if (!res.ok) { lastError = new Error(`generation failed: ${res.status} ${await res.text().catch(() => '')}`.slice(0, 300)); continue; }

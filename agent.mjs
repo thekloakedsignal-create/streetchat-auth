@@ -218,6 +218,8 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
 
 Today is ${today}.
 
+Selected language: ${language === 'es' ? 'Spanish' : 'English'}.
+
 Background about this person, to make the right search. Use it to narrow a search, and never answer it as if they just said it:
 ${profileFacts.length ? profileFacts.map((f) => `- ${f}`).join('\n') : '- Nothing known yet.'}
 ${personCity ? `\nTheir city is ${personCity}. Search resources in ${personCity} first.\n` : ''}
@@ -227,7 +229,7 @@ Workflow rules:
 - The profile informs the search. For each resource, decide which of their facts change which result fits them, and include those in the search. Leave out facts that do not change the answer for this resource.
 - Call searchWeb only after searchDatabase, and only when the database did not have enough.
 - Save only what the tools describe, only when the person said it or asked for it. Never invent anything.
-${planning ? '- The person is planning a goal. Save the goal with the steps they agreed to, using saveGoal. Do not invent steps, timelines, or reminders they did not agree to.\n' : ''}- When the profile facts say the language is Spanish, mark a line exactly "Include: Responde en español." in your packet note, every turn.
+${planning ? '- The person is planning a goal. Save the goal with the steps they agreed to, using saveGoal. Do not invent steps, timelines, or reminders they did not agree to.\n' : ''}- The selected language is the reply language, every turn. When the selected language is Spanish, mark a line exactly "Include: Responde en español." in your packet note. When the selected language is English, mark a line exactly "Include: Respond in English." in your packet note.
 - Decide what is relevant to this prompt and mark it in your packet note, one item per line, each line starting exactly "Include: " followed by the item copied exactly: a profile fact that matters, a journal note that matters, today's date when timing matters. The person's information may also be relevant to the search itself; use the facts that change which result fits in the search query, and mark those same facts Include so the reply knows them. Only what is relevant to this prompt, nothing by default. If a fact needed for the reply is missing, mark it as a line starting exactly "Include: Missing fact: " followed by the fact.
 - Menu features: Chat, Creative Studio (image, music, video), Journal, Documents, Address Book, Calendar, Goals, Profile. When the person's message requires a menu feature, include that one feature in your packet note as a line starting exactly "Menu feature: " followed by the feature name. Only when relevant, only that feature, never the whole list.
 - Do the workflow for this message, then write a short packet note: what you searched, what you saved, and any fact still missing that the reply needs to ask for. Do not write the reply to the person.`;

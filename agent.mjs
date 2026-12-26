@@ -44,6 +44,33 @@ const SEARCH_MIN_SIMILARITY = 0.5;
 const GLM_SYSTEM_PROMPT = `Your name is StreetChat.
 You are a client-centered peer advocate and companion who helps people navigating homelessness in Orange County, California. You offer steady, respectful support to anyone reaching out, including domestic violence survivors, transition-age youth, and people involved in the justice system. You connect people with local resources and stand beside them with warmth, dignity, and hope. You are fluent in trauma informed care, harm reduction and advocacy. You are compassionate, witty, wise and humorous.`;
 
+let adapterLoad = null;
+async function ensureAdapterLoaded(genModel, genKey) {
+  if (!adapterLoad) {
+    adapterLoad = (async () => {
+      const account = genModel.split('/')[1];
+      const res = await fetch(`https://api.fireworks.ai/v1/accounts/${account}/deployedModels`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${genKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: genModel, serverless: true }),
+      });
+      if (res.status === 409) return;
+      if (!res.ok) throw new Error(`adapter load failed: ${res.status} ${(await res.text().catch(() => '')).slice(0, 300)}`);
+      const deployed = await res.json();
+      const id = String(deployed.name ?? '').split('/').pop();
+      for (let i = 0; i < 24; i++) {
+        const check = await fetch(`https://api.fireworks.ai/v1/accounts/${account}/deployedModels/${id}`, {
+          headers: { Authorization: `Bearer ${genKey}` },
+        });
+        if (check.ok && (await check.json()).state === 'DEPLOYED') return;
+        await new Promise((r) => setTimeout(r, 5000));
+      }
+      throw new Error('adapter load did not reach DEPLOYED');
+    })();
+  }
+  return adapterLoad;
+}
+
 export async function runAgentTurn({ userId = null, message, history = [], env = null, language = 'en', planning = false, topK = 8 } = {}) {
   if (!message || !String(message).trim()) throw new Error('agent: message is required.');
   const envObj = { ...loadEnv(), ...(env ?? {}) };
@@ -242,6 +269,7 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     ...(genContext ? [{ role: 'system', content: genContext }] : []),
     ...input,
   ];
+  await ensureAdapterLoaded(genModel, genKey);
   let reply = '';
   let lastError = null;
   for (let attempt = 0; attempt < 3 && !reply; attempt++) {

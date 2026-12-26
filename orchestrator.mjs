@@ -224,12 +224,13 @@ export async function getProfileFacts({ userId = null, env = null } = {}) {
     const e = { ...loadEnv(), ...(env ?? {}) };
     if (!e.DATABASE_URL) return [];
     const sql = neon(e.DATABASE_URL);
-    const rows = await sql`SELECT display_name, nickname, age, pets, city, profile_facts FROM users WHERE id = ${userId}`;
+    const rows = await sql`SELECT display_name, nickname, age, pets, city, language, profile_facts FROM users WHERE id = ${userId}`;
     const p = rows[0];
     if (!p) return [];
     const facts = [];
-    if (p.display_name) facts.push(`name is ${p.display_name}`);
-    if (p.nickname && p.nickname !== p.display_name) facts.push(`goes by ${p.nickname}`);
+    if (p.nickname) facts.push(`goes by ${p.nickname}`);
+    else if (p.display_name) facts.push(`name is ${String(p.display_name).trim().split(/\s+/)[0]}`);
+    if (p.language === 'es') facts.push('language is Spanish');
     if (p.city) facts.push(`lives in ${p.city}`);
     if (p.age !== null && p.age !== undefined) facts.push(`age ${p.age}`);
     if (p.pets) facts.push(`pets: ${p.pets}`);

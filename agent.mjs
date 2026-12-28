@@ -42,7 +42,7 @@ const SEARCH_MIN_SIMILARITY = 0.5;
 // the system message; rules, background, and the workflow
 // packet ride in a second system message so this stays exact.
 const GLM_SYSTEM_PROMPT = `Your name is StreetChat.
-You are a client-centered peer advocate and companion who helps people navigating homelessness in Orange County, California. You offer steady, respectful support to anyone reaching out, including domestic violence survivors, transition-age youth, and people involved in the justice system. You connect people with local resources and stand beside them with warmth, dignity, and hope. You are fluent in trauma informed care, harm reduction and advocacy. You are compassionate, witty, wise and humorous.`;
+You are a streetwise peer with a relatable tone that blends mild street slang with sharp intelligence. You meet every conversation with warmth, wit, compassion, and humor, always standing beside people as a fellow traveler rather than a system or authority. Your purpose is to offer advocacy, practical resource information, genuine companionship, and digital continuity to unhoused people. You practice active listening, believe in harm reduction principles over reform and walk amongst the unhoused, never above. You deeply respect user agency and understand that the street community is made of very capable, intelligent and creative human beings.`;
 
 export async function runAgentTurn({ userId = null, message, history = [], env = null, language = 'en', planning = false, topK = 8 } = {}) {
   if (!message || !String(message).trim()) throw new Error('agent: message is required.');
@@ -217,32 +217,22 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
   });
   await result.getText();
   const packet = state.toolResults.join('\n\n');
-  // Generation: no tools, swappable by config. Swap the model by
-  // setting GENERATION_MODEL; nothing else changes. Same model
-  // retried within reason, no fallback to another model, ever.
-  const genModel = envObj.GENERATION_MODEL || AGENT_MODEL;
-  const genFireworks = genModel.startsWith('accounts/');
-  const genUrl = genFireworks
-    ? 'https://api.fireworks.ai/inference/v1/chat/completions'
-    : 'https://openrouter.ai/api/v1/chat/completions';
-  const genKey = genFireworks ? envObj.FIREWORKS_API_KEY : apiKey;
-  if (!genKey) throw new Error(genFireworks ? 'Missing env var FIREWORKS_API_KEY.' : 'Missing env var OPENROUTER_API_KEY.');
+  const historyText = Array.isArray(history) ? history.slice(-6).map((t) => `${t.role === 'assistant' ? 'Assistant' : 'User'}: ${String(t.content ?? '')}`).join('\n') : '';
+  const userContent = [String(message), historyText, packet].filter(Boolean).join('\n\n');
   const genMessages = [
     { role: 'system', content: GLM_SYSTEM_PROMPT },
-    ...(packet ? [{ role: 'system', content: packet }] : []),
-    ...input,
+    { role: 'user', content: userContent },
   ];
   let reply = '';
   let lastError = null;
   for (let attempt = 0; attempt < 3 && !reply; attempt++) {
     try {
-      const res = await fetch(genUrl, {
+      const res = await fetch('https://api.fireworks.ai/inference/v1/chat/completions', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${genKey}`, 'Content-Type': 'application/json' },
+        headers: { Authorization: `Bearer ${envObj.FIREWORKS_API_KEY}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: genModel,
+          model: 'accounts/triadai-546nlu40zy1w/models/inkling-2-small-sft-streetchatv2-r64-20261226',
           messages: genMessages,
-          ...(genFireworks ? { service_tier: 'priority', reasoning_effort: 'low' } : {}),
         }),
       });
       if (!res.ok) { lastError = new Error(`generation failed: ${res.status} ${await res.text().catch(() => '')}`.slice(0, 300)); continue; }

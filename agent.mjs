@@ -78,7 +78,7 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
   // it and never stores it. If a resource is split by gender,
   // the model has to ask the person.
   const state = { ragChunks: [], topSimilarity: 0, sufficient: false, liveResults: [], saved: [], toolResults: [] };
-  const record = (name, result) => { state.toolResults.push(`${name}: ${result}`); return result; };
+  const record = (name, result) => { state.toolResults.push(result); return result; };
 
   const tools = [
     tool({
@@ -217,7 +217,7 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
   });
   await result.getText();
   const packet = state.toolResults.join('\n\n');
-  const historyText = Array.isArray(history) ? history.slice(-6).map((t) => `${t.role === 'assistant' ? 'Assistant' : 'User'}: ${String(t.content ?? '')}`).join('\n') : '';
+  const historyText = Array.isArray(history) ? history.slice(-6).map((t) => String(t.content ?? '')).join('\n') : '';
   const userContent = [String(message), historyText, packet].filter(Boolean).join('\n\n');
   const genMessages = [
     { role: 'system', content: GLM_SYSTEM_PROMPT },

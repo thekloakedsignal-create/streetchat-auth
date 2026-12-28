@@ -233,6 +233,7 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
         body: JSON.stringify({
           model: 'accounts/triadai-546nlu40zy1w/models/inkling-2-small-sft-streetchatv2-r64-20261226',
           messages: genMessages,
+          reasoning_effort: 'low',
         }),
       });
       if (!res.ok) { lastError = new Error(`generation failed: ${res.status} ${await res.text().catch(() => '')}`.slice(0, 300)); continue; }

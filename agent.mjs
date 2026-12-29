@@ -230,7 +230,7 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
   const historyText = Array.isArray(history) ? history.slice(-6).map((t) => String(t.content ?? '')).join('\n') : '';
   const userContent = [String(message), historyText, packet].filter(Boolean).join('\n\n');
   const genMessages = [
-    { role: 'system', content: GLM_SYSTEM_PROMPT },
+    { role: 'system', content: language === 'es' ? `${GLM_SYSTEM_PROMPT}\nReply in Spanish.` : GLM_SYSTEM_PROMPT },
     { role: 'user', content: userContent },
   ];
   let reply = '';

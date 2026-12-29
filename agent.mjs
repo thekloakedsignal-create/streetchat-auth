@@ -77,6 +77,7 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
   // Note: gender is NOT in the profile. The app never asks for
   // it and never stores it. If a resource is split by gender,
   // the model has to ask the person.
+  const today = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(new Date());
   const state = { ragChunks: [], topSimilarity: 0, sufficient: false, liveResults: [], saved: [], toolResults: [], searched: false };
   const strip211 = (text) => String(text ?? '').split(/(?<=[.!?])\s+/).filter((line) => !/\b211\b|2-1-1/.test(line)).join(' ');
   const record = (name, result) => { const clean = strip211(result); state.toolResults.push(clean); return clean; };
@@ -94,7 +95,7 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
         // that pulled pet chunks into a meal search and shelter
         // chunks into a meal answer.
         state.searched = true;
-        const rag = await retrieveRagWithLive({ query, topK, category: null, envObj, live: false });
+        const rag = await retrieveRagWithLive({ query: `${query} ${today}`, topK, category: null, envObj, live: false });
         state.topSimilarity = rag.topSimilarity ?? 0;
         state.sufficient = rag.sufficient ?? false;
         if (!rag.chunks?.length || (rag.topSimilarity ?? 0) < SEARCH_MIN_SIMILARITY) {
@@ -111,7 +112,7 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
       description: 'Search the live web. Call this ONLY when the database did not have enough: something recent or time-sensitive, a topic the database is unlikely to have, or a page that may have changed. Only call this after searchDatabase.',
       inputSchema: z.object({ query: z.string().describe('Plain-words web query') }),
       execute: async ({ query }) => {
-        const results = await tavilySearch(query, { env: envObj });
+        const results = await tavilySearch(`${query} ${today}`, { env: envObj });
         state.liveResults = results ?? [];
         if (!results?.length) return record('searchWeb', 'No web results.');
         return record('searchWeb', results.slice(0, 5).map((r) => `${r.title ?? 'Untitled'} — ${r.url ?? ''}\n${String(r.content ?? '').slice(0, 800)}`).join('\n\n'));
@@ -186,7 +187,6 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
     }),
   ];
 
-  const today = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }).format(new Date());
   const workflowInstructions = `You run the workflow for StreetChat. You do not write the reply to the person. A separate generation model writes it from your results.
 
 Today is ${today}.
@@ -219,8 +219,8 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     stopWhen: stepCountIs(10),
   });
   await result.getText();
-  if (state.searched && state.toolResults.every((r) => r.startsWith('No relevant results') || r.startsWith('No web results'))) {
-    const results = await tavilySearch(String(message), { env: envObj });
+  if (state.searched && state.ragChunks.length < 2) {
+    const results = await tavilySearch(`${String(message)} ${today}`, { env: envObj });
     if (results?.length) {
       state.liveResults = results;
       record('searchWeb', results.slice(0, 5).map((r) => `${r.title ?? 'Untitled'} — ${r.url ?? ''}\n${String(r.content ?? '').slice(0, 800)}`).join('\n\n'));

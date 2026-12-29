@@ -77,8 +77,9 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
   // Note: gender is NOT in the profile. The app never asks for
   // it and never stores it. If a resource is split by gender,
   // the model has to ask the person.
-  const state = { ragChunks: [], topSimilarity: 0, sufficient: false, liveResults: [], saved: [], toolResults: [] };
-  const record = (name, result) => { state.toolResults.push(result); return result; };
+  const state = { ragChunks: [], topSimilarity: 0, sufficient: false, liveResults: [], saved: [], toolResults: [], searched: false };
+  const strip211 = (text) => String(text ?? '').split(/(?<=[.!?])\s+/).filter((line) => !/\b211\b|2-1-1/.test(line)).join(' ');
+  const record = (name, result) => { const clean = strip211(result); state.toolResults.push(clean); return clean; };
 
   const tools = [
     tool({
@@ -92,6 +93,7 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
         // The server does NOT add the whole profile to every query:
         // that pulled pet chunks into a meal search and shelter
         // chunks into a meal answer.
+        state.searched = true;
         const rag = await retrieveRagWithLive({ query, topK, category: null, envObj, live: false });
         state.topSimilarity = rag.topSimilarity ?? 0;
         state.sufficient = rag.sufficient ?? false;
@@ -101,7 +103,7 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
         }
         const kept = rag.chunks.filter((c) => (c.similarity ?? 0) >= SEARCH_MIN_SIMILARITY);
         state.ragChunks = kept.length ? kept : rag.chunks.slice(0, 3);
-        return record('searchDatabase', state.ragChunks.map((c) => `${c.title ?? 'Untitled'} (${c.category ?? 'general'}, similarity ${(c.similarity ?? 0).toFixed(2)})\n${String(c.text ?? '').slice(0, 800)}`).join('\n\n'));
+        return record('searchDatabase', state.ragChunks.map((c) => `${c.title ?? 'Untitled'} (${c.category ?? 'general'})\n${String(c.text ?? '').slice(0, 800)}`).join('\n\n'));
       },
     }),
     tool({
@@ -207,16 +209,24 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     { role: 'user', content: String(message) },
   ];
 
+  const workflowTools = userId ? tools : tools.slice(0, 2);
   const result = callModel(openRouter, {
     model: envObj.ORCHESTRATOR_MODEL || AGENT_MODEL,
     instructions: workflowInstructions,
     input,
-    tools,
+    tools: workflowTools,
     toolConcurrency: { round: 1 },
     stopWhen: stepCountIs(10),
   });
   await result.getText();
-  const packet = state.toolResults.join('\n\n');
+  if (state.searched && state.toolResults.every((r) => r.startsWith('No relevant results') || r.startsWith('No web results'))) {
+    const results = await tavilySearch(String(message), { env: envObj });
+    if (results?.length) {
+      state.liveResults = results;
+      record('searchWeb', results.slice(0, 5).map((r) => `${r.title ?? 'Untitled'} — ${r.url ?? ''}\n${String(r.content ?? '').slice(0, 800)}`).join('\n\n'));
+    }
+  }
+  const packet = state.toolResults.filter((r) => !r.startsWith('No relevant results') && !r.startsWith('No web results')).join('\n\n');
   const historyText = Array.isArray(history) ? history.slice(-6).map((t) => String(t.content ?? '')).join('\n') : '';
   const userContent = [String(message), historyText, packet].filter(Boolean).join('\n\n');
   const genMessages = [

@@ -718,10 +718,6 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
       // Any JSON error means "use the built-in voice instead".
       if (req.method === 'POST' && url.pathname === '/api/tts') {
         const session = await getWebSession(sql, req);
-        if (!session) {
-          sendJson(res, 401, { error: 'not logged in' });
-          return;
-        }
         const parsed = await readJsonBody(req);
         if (parsed.error) {
           sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
@@ -737,7 +733,7 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
         const language = body.language === 'es' ? 'es' : 'en';
         let out;
         try {
-          out = await speakFn({ sql, userId: session.userId, text, voice, language });
+          out = await speakFn({ sql, userId: session?.userId ?? null, text, voice, language });
         } catch {
           sendJson(res, 502, { error: 'Could not make speech right now.' });
           return;
@@ -781,10 +777,12 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
         let out;
         try {
           out = await transcribeFn({ sql, userId: session?.userId ?? null, audioBuffer: buf, mimeType, language });
-        } catch {
+        } catch (e) {
+          console.error('stt failed:', e && e.message ? e.message : e);
           sendJson(res, 502, { error: 'Could not transcribe right now.' });
           return;
         }
+        console.log('stt ok, chars:', out.text ? out.text.length : 0);
         sendJson(res, 200, { text: out.text });
         return;
       }

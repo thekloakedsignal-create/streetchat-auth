@@ -317,7 +317,7 @@ export async function synthesizeSpeech({ sql, userId, text, voice = 'voice1', la
   let r = await attemptTts(fetchImpl, key, { model: primaryModel, input: text, voice: providerVoice, language, responseFormat: 'pcm' });
   attempts.push(primaryModel);
   if (r.ok) {
-    await recordUsage(sql, { userId, kind: 'tts' });
+    if (userId) await recordUsage(sql, { userId, kind: 'tts' });
     return { audio: r.audio, contentType: r.contentType, model: r.model, voice, language };
   }
   // 2. If the free model is gone/rate-limited, try the paid HeyGen model
@@ -327,7 +327,7 @@ export async function synthesizeSpeech({ sql, userId, text, voice = 'voice1', la
     const r2 = await attemptTts(fetchImpl, key, { model: TTS_PAID_MODEL, input: text, voice: providerVoice, language, responseFormat: 'pcm' });
     attempts.push(TTS_PAID_MODEL);
     if (r2.ok) {
-      await recordUsage(sql, { userId, kind: 'tts' });
+      if (userId) await recordUsage(sql, { userId, kind: 'tts' });
       return { audio: r2.audio, contentType: r2.contentType, model: r2.model, voice, language };
     }
     r = r2;
@@ -337,7 +337,7 @@ export async function synthesizeSpeech({ sql, userId, text, voice = 'voice1', la
   const r3 = await attemptTts(fetchImpl, key, { model: TTS_FALLBACK_MODEL, input: text, responseFormat: 'mp3' });
   attempts.push(TTS_FALLBACK_MODEL);
   if (r3.ok) {
-    await recordUsage(sql, { userId, kind: 'tts' });
+    if (userId) await recordUsage(sql, { userId, kind: 'tts' });
     return { audio: r3.audio, contentType: r3.contentType, model: r3.model, voice, language };
   }
   throw new Error(

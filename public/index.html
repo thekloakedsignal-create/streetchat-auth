@@ -1667,6 +1667,8 @@
           // Bare URLs become tappable links. The char before must be start,
           // whitespace or '(' so a URL already inside an <a href="..."> is left alone.
           out = out.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+          out = out.replace(/(^|[\s(])((?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+\.(?:com|org|net|gov|edu|io|help|info|us|co)(?:\/[^\s<)]*)?)/gi, '$1<a href="https://$2" target="_blank" rel="noopener">$2</a>');
+          out = out.replace(/(\(\d{3}\)\s*\d{3}[-.]\d{4}|\b\d{3}[-.]\d{3}[-.]\d{4}\b)/g, '<a href="tel:$1">$1</a>');
           // Italic BEFORE bold: bold that contains italic ("**Where shelter *hurts*:**")
           // broke the bold pattern and left literal ** showing. Italic first lets the
           // inner *...* resolve, then bold matches the whole span.

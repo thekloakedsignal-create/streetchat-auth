@@ -227,8 +227,8 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     }
   }
   const packet = state.toolResults.filter((r) => !r.startsWith('No relevant results') && !r.startsWith('No web results')).join('\n\n');
-  const historyText = Array.isArray(history) ? history.slice(-6).map((t) => String(t.content ?? '')).join('\n') : '';
-  const userContent = [String(message), historyText, packet].filter(Boolean).join('\n\n');
+  const historyText = Array.isArray(history) ? history.slice(-10).map((t) => String(t.content ?? '')).join('\n') : '';
+  const userContent = [historyText, String(message), packet].filter(Boolean).join('\n\n');
   const genMessages = [
     { role: 'system', content: language === 'es' ? `${GLM_SYSTEM_PROMPT}\nReply in Spanish.` : GLM_SYSTEM_PROMPT },
     { role: 'user', content: userContent },

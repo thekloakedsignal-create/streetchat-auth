@@ -843,7 +843,7 @@
             <div class="card">
               <form class="form-stack" id="imageForm">
                 <div><label for="imagePrompt" data-i18n="studioImageLabel">Describe an image you'd like to generate</label><textarea id="imagePrompt"></textarea></div>
-                <div class="row"><div class="auto"><button class="btn" type="submit" data-i18n="studioMakeImage">Make image</button></div><div class="auto"><button class="btn wand-btn" type="button" id="imageWand" hidden aria-label="Write my prompt with StreetChat"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M4 20 L13 11"/><path d="M15 3 l1.2 2.8 L19 7 l-2.8 1.2 L15 11 l-1.2-2.8 L11 7 l2.8-1.2 Z" fill="currentColor" stroke="none"/><path d="M20 12 l.6 1.4 L22 14 l-1.4.6 L20 16 l-.6-1.4 L18 14 l1.4-.6 Z" fill="currentColor" stroke="none"/><path d="M8 3 l.6 1.4 L10 5 l-1.4.6 L8 7 l-.6-1.4 L6 5 l1.4-.6 Z" fill="currentColor" stroke="none"/></svg></button></div></div>
+                <div class="row"><div class="auto"><button class="btn" type="submit" data-i18n="studioMakeImage">Make image</button></div><div class="auto"><button class="btn wand-btn" type="button" id="imageWand" aria-label="Write my prompt with StreetChat">🪄</button></div></div>
               </form>
               <p class="form-note" id="imageNote"></p>
               <ul class="queue-list" id="imageQueue"></ul>
@@ -854,7 +854,7 @@
             <div class="card">
               <form class="form-stack" id="musicForm">
                 <div><label for="musicPrompt" data-i18n="studioMusicLabel">Describe a song you'd like to create</label><textarea id="musicPrompt"></textarea></div>
-                <div class="row"><div class="auto"><button class="btn" type="submit" data-i18n="studioMakeSong">Make song</button></div><div class="auto"><button class="btn wand-btn" type="button" id="musicWand" hidden aria-label="Write my prompt with StreetChat"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M4 20 L13 11"/><path d="M15 3 l1.2 2.8 L19 7 l-2.8 1.2 L15 11 l-1.2-2.8 L11 7 l2.8-1.2 Z" fill="currentColor" stroke="none"/><path d="M20 12 l.6 1.4 L22 14 l-1.4.6 L20 16 l-.6-1.4 L18 14 l1.4-.6 Z" fill="currentColor" stroke="none"/><path d="M8 3 l.6 1.4 L10 5 l-1.4.6 L8 7 l-.6-1.4 L6 5 l1.4-.6 Z" fill="currentColor" stroke="none"/></svg></button></div></div>
+                <div class="row"><div class="auto"><button class="btn" type="submit" data-i18n="studioMakeSong">Make song</button></div><div class="auto"><button class="btn wand-btn" type="button" id="musicWand" aria-label="Write my prompt with StreetChat">🪄</button></div></div>
               </form>
               <p class="form-note" id="musicNote"></p>
               <ul class="queue-list" id="musicQueue"></ul>
@@ -865,7 +865,7 @@
             <div class="card">
               <form class="form-stack" id="videoForm">
                 <div><label for="videoPrompt" data-i18n="studioVideoLabel">Describe a video you'd like to make</label><textarea id="videoPrompt"></textarea></div>
-                <div class="row"><div class="auto"><button class="btn" type="submit" data-i18n="studioMakeVideo">Make video</button></div><div class="auto"><button class="btn wand-btn" type="button" id="videoWand" hidden aria-label="Write my prompt with StreetChat"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M4 20 L13 11"/><path d="M15 3 l1.2 2.8 L19 7 l-2.8 1.2 L15 11 l-1.2-2.8 L11 7 l2.8-1.2 Z" fill="currentColor" stroke="none"/><path d="M20 12 l.6 1.4 L22 14 l-1.4.6 L20 16 l-.6-1.4 L18 14 l1.4-.6 Z" fill="currentColor" stroke="none"/><path d="M8 3 l.6 1.4 L10 5 l-1.4.6 L8 7 l-.6-1.4 L6 5 l1.4-.6 Z" fill="currentColor" stroke="none"/></svg></button></div></div>
+                <div class="row"><div class="auto"><button class="btn" type="submit" data-i18n="studioMakeVideo">Make video</button></div><div class="auto"><button class="btn wand-btn" type="button" id="videoWand" aria-label="Write my prompt with StreetChat">🪄</button></div></div>
               </form>
               <p class="form-note" id="videoNote"></p>
               <ul class="queue-list" id="videoQueue"></ul>
@@ -2330,7 +2330,13 @@
           var type=u.slice(5,comma).split(';')[0]||'application/octet-stream';
           try{ return b64ToBlobUrl(u.slice(comma+1), type); }catch(e){ return u; }
         }
+        function addStudioDownloadBtn(li, kind, mediaUrl){
+          var a=document.createElement('a'); a.className='btn'; a.textContent=currentLang==='es'?'Descargar':'Download';
+          a.href=mediaSrc(mediaUrl); a.download='streetchat-'+kind; a.target='_blank'; a.rel='noopener';
+          li.appendChild(a);
+        }
         function addStudioSaveBtn(li, kind, mediaUrl, prompt, noteEl){
+          addStudioDownloadBtn(li, kind, mediaUrl);
           function makeBtn(label, savedLabel, destination){
             var b=document.createElement('button'); b.type='button'; b.className='btn'; b.textContent=label;
             b.addEventListener('click', function(){
@@ -2368,6 +2374,7 @@
               else { el=document.createElement('video'); el.controls=true; el.preload='none'; }
               el.src=mediaSrc(en.mediaUrl); el.style.width='100%'; el.style.display='block'; li.appendChild(el);
               if(en.entryText){ var d=document.createElement('div'); d.textContent=en.entryText; li.appendChild(d); }
+              addStudioDownloadBtn(li, en.mediaKind, en.mediaUrl);
               ul.prepend(li);
             });
           }).catch(function(){ studioLoaded=false; });
@@ -2382,11 +2389,15 @@
           var kind=cfg[0], form=document.getElementById(cfg[1]), box=document.getElementById(cfg[2]),
               wand=document.getElementById(cfg[3]), note=document.getElementById(cfg[4]);
           if(!form || !box || !wand) return;
-          box.addEventListener('input', function(){ wand.hidden = !box.value.trim(); });
-          form.addEventListener('reset', function(){ wand.hidden = true; });
+          
           wand.addEventListener('click', function(){
             var idea = box.value.trim();
-            if(!idea) return;
+            if(!idea){
+              idea = window.prompt(currentLang==='es' ? 'Describe lo que te gustaría crear' : "Please describe what you'd like to create");
+              if(!idea || !idea.trim()) return;
+              idea = idea.trim();
+              box.value = idea;
+            }
             wand.disabled = true;
             if(note) note.textContent = currentLang==='es' ? 'Escribiendo tu prompt…' : 'Writing your prompt…';
             apiPost('/api/media/prompt', {kind:kind, prompt:idea, language:currentLang}).then(function(r){

@@ -811,7 +811,7 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           return;
         }
         try {
-          const out = await writeStudioPrompt({ kind, prompt, language });
+          const out = await writeStudioPrompt({ sql, userId: session.userId, kind, prompt, language });
           sendJson(res, 200, { prompt: out.prompt });
         } catch {
           sendJson(res, 502, { error: 'Could not write the prompt right now.' });

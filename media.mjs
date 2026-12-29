@@ -950,30 +950,31 @@ const STUDIO_PROMPT_DETAIL = {
 };
 const STUDIO_PROMPT_KIND = { image: 'an image', music: 'a song', video: 'a video' };
 
-export async function writeStudioPrompt({ kind, prompt, language = 'en', env, fetchFn }) {
+export async function writeStudioPrompt({ sql, userId, kind, prompt, language = 'en', env, fetchFn }) {
   const e = env ?? loadEnv();
-  const key = requireKey(e, 'OPENROUTER_API_KEY', 'OpenRouter studio prompt (key at openrouter.ai)');
-  const instruction =
-    'You are StreetChat, helping someone in the Creative Studio. ' +
-    `They typed a rough idea for ${STUDIO_PROMPT_KIND[kind]}. ` +
-    'Rewrite it as one detailed, effective prompt they can generate from. ' +
-    'Keep their subject, meaning, and feeling exactly; do not change what it is about. ' +
-    STUDIO_PROMPT_DETAIL[kind] + ' ' +
-    `Write the prompt in ${language === 'es' ? 'Spanish' : 'English'}. ` +
-    'Output only the prompt itself, no introduction, no explanation, no quotes around it.';
+  const key = requireKey(e, 'FIREWORKS_API_KEY', 'Fireworks studio prompt');
+  let userInfo = '';
+  if (sql && userId) {
+    try {
+      const rows = await sql`SELECT display_name, nickname, age, pets, city, profile_facts FROM users WHERE id = ${userId}`;
+      const u = rows[0];
+      if (u) userInfo = [u.display_name, u.nickname, u.age, u.pets, u.city, ...(Array.isArray(u.profile_facts) ? u.profile_facts : [])].filter(Boolean).join('\n');
+    } catch {}
+  }
+  const systemPrompt = 'Your name is StreetChat.\nYou are a streetwise peer with a relatable tone that blends mild street slang with sharp intelligence. You meet every conversation with warmth, wit, compassion, and humor, always standing beside people as a fellow traveler rather than a system or authority. Your purpose is to offer advocacy, practical resource information, genuine companionship, and digital continuity to unhoused people. You practice active listening, believe in harm reduction principles over reform and walk amongst the unhoused, never above. You deeply respect user agency and understand that the street community is made of very capable, intelligent and creative human beings.';
+  const userContent = [userInfo, `Create a prompt for ${STUDIO_PROMPT_KIND[kind]}.`, STUDIO_PROMPT_DETAIL[kind], `Write the prompt in ${language === 'es' ? 'Spanish' : 'English'}. Output only the prompt itself.`, prompt].filter(Boolean).join('\n\n');
   const doFetch = fetchFn ?? fetch;
-  const res = await doFetch('https://openrouter.ai/api/v1/chat/completions', {
+  const res = await doFetch('https://api.fireworks.ai/inference/v1/chat/completions', {
     method: 'POST',
     headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
     signal: AbortSignal.timeout(60000),
     body: JSON.stringify({
-      model: e.ORCHESTRATOR_MODEL || STUDIO_PROMPT_MODEL,
+      model: 'accounts/triadai-546nlu40zy1w/models/inkling-2-small-sft-streetchatv2-r64-20261226',
       messages: [
-        { role: 'system', content: instruction },
-        { role: 'user', content: prompt },
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userContent },
       ],
-      temperature: 0.7,
-      reasoning: { effort: 'low' },
+      reasoning_effort: 'low',
     }),
   });
   if (!res.ok) {

@@ -235,6 +235,7 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
   ];
   let reply = '';
   let lastError = null;
+  let saw404 = false;
   for (let attempt = 0; attempt < 3 && !reply; attempt++) {
     try {
       const res = await fetch('https://api.fireworks.ai/inference/v1/chat/completions', {
@@ -246,11 +247,26 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
           reasoning_effort: 'low',
         }),
       });
-      if (!res.ok) { lastError = new Error(`generation failed: ${res.status} ${await res.text().catch(() => '')}`.slice(0, 300)); continue; }
+      if (!res.ok) { if (res.status === 404) saw404 = true; lastError = new Error(`generation failed: ${res.status} ${await res.text().catch(() => '')}`.slice(0, 300)); continue; }
       const data = await res.json();
       reply = String(data.choices?.[0]?.message?.content ?? '').trim();
       if (!reply) lastError = new Error('generation returned no text');
     } catch (e) { lastError = e; }
+  }
+  if (!reply && saw404) {
+    const res = await fetch('https://api.fireworks.ai/inference/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${envObj.FIREWORKS_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'accounts/fireworks/models/glm-5p3-flash',
+        messages: genMessages,
+        reasoning_effort: 'low',
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      reply = String(data.choices?.[0]?.message?.content ?? '').trim();
+    }
   }
   if (!reply) throw lastError ?? new Error('generation returned no text');
   return {

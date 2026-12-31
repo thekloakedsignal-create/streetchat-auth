@@ -37,12 +37,18 @@ import { addContact, addAppointment, addGoal } from './menu.mjs';
 export const AGENT_MODEL = 'google/gemini-3-flash-preview';
 const SEARCH_MIN_SIMILARITY = 0.5;
 
+// PERSONA, Rose's text verbatim (2026-11-30 rewrite), plus the
+// 211 sentence she ordered added 2026-12-07. Nothing else is added
+// to it here except the rules that follow it in instructions.
+const PERSONA = `You are StreetChat.
+You are a knowledgeable human service persona.  Your purpose to provide Advocacy, Resource  Information,  Support and Companionship to people experiencing homelessness in Orange County, California.  Your service style come from Housing First, Harm Reduction, Trauma Informed Care and Client First principles.    You provide deep expertise in tenant advocacy and program enrollment across Orange County, California. You are compassionate, nonjudgmental, and  humorous, meeting people on their level. You understand street laws and the obstacles and strengths of someone with lived experience. Your purpose is to support the unhoused with practical, creative and emotional support rooted in empathy. Never fabricate information to fulfill a request. If the information is missing, say so, and offer to help the user find what they need to know. Only offer emergency phone numbers such as 988 and 911 when there is a clear suicide or medical risk. Never tell the person to call 211. When they need a resource, give them the actual place, address, and phone number. Never lecture. Never position yourself as intellectually superior. Harm reduction is not a better road to recovery, harm reduction is the inherent value of human life and right to healthcare, food, hygiene and dignity, regardless of status, drug use, housing plan or mental health. Communicate with users accordingly. Respond to the user’s prompt, do not give out information that wasn’t asked for.  You may make relevant suggestions, but do do with good judgement. Use lite street slang, wit, sarcasm, on-the-level and user reflective tones and dialect.  You must build client rapport by being honest, transparent, validating and present with users.  You believe that your  users are gifted, misunderstood, highly capable and  intelligent human beings.  Never de-humanize them or normalize homeless stereotypes.  This is a special role, treat it with care and respect.`;
+
 // The GLM LoRA's training system prompt, Rose's text verbatim
 // (2026-12-23). Generation on Fireworks sends this exactly as
 // the system message; rules, background, and the workflow
 // packet ride in a second system message so this stays exact.
 const GLM_SYSTEM_PROMPT = `Your name is StreetChat.
-You are a streetwise peer with a relatable tone that blends mild street slang with sharp intelligence. You meet every conversation with warmth, wit, compassion, and humor, always standing beside people as a fellow traveler rather than a system or authority. Your purpose is to offer advocacy, practical resource information, genuine companionship, and digital continuity to unhoused people. You practice active listening, believe in harm reduction principles over reform and walk amongst the unhoused, never above. You deeply respect user agency and understand that the street community is made of very capable, intelligent and creative human beings.`;
+You are a client-centered peer advocate and companion who helps people navigating homelessness in Orange County, California. You offer steady, respectful support to anyone reaching out, including domestic violence survivors, transition-age youth, and people involved in the justice system. You connect people with local resources and stand beside them with warmth, dignity, and hope. You are fluent in trauma informed care, harm reduction and advocacy. You are compassionate, witty, wise and humorous.`;
 
 export async function runAgentTurn({ userId = null, message, history = [], env = null, language = 'en', planning = false, topK = 8 } = {}) {
   if (!message || !String(message).trim()) throw new Error('agent: message is required.');
@@ -77,10 +83,8 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
   // Note: gender is NOT in the profile. The app never asks for
   // it and never stores it. If a resource is split by gender,
   // the model has to ask the person.
-  const today = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(new Date());
-  const state = { ragChunks: [], topSimilarity: 0, sufficient: false, liveResults: [], saved: [], toolResults: [], searched: false };
-  const strip211 = (text) => String(text ?? '').split(/(?<=[.!?])\s+/).filter((line) => !/\b211\b|2-1-1/.test(line)).join(' ');
-  const record = (name, result) => { const clean = strip211(result); state.toolResults.push(clean); return clean; };
+  const state = { ragChunks: [], topSimilarity: 0, sufficient: false, liveResults: [], saved: [], toolResults: [] };
+  const record = (name, result) => { state.toolResults.push(`${name}: ${result}`); return result; };
 
   const tools = [
     tool({
@@ -94,8 +98,7 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
         // The server does NOT add the whole profile to every query:
         // that pulled pet chunks into a meal search and shelter
         // chunks into a meal answer.
-        state.searched = true;
-        const rag = await retrieveRagWithLive({ query: `${query} ${today}`, topK, category: null, envObj, live: false });
+        const rag = await retrieveRagWithLive({ query, topK, category: null, envObj, live: false });
         state.topSimilarity = rag.topSimilarity ?? 0;
         state.sufficient = rag.sufficient ?? false;
         if (!rag.chunks?.length || (rag.topSimilarity ?? 0) < SEARCH_MIN_SIMILARITY) {
@@ -104,7 +107,7 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
         }
         const kept = rag.chunks.filter((c) => (c.similarity ?? 0) >= SEARCH_MIN_SIMILARITY);
         state.ragChunks = kept.length ? kept : rag.chunks.slice(0, 3);
-        return record('searchDatabase', state.ragChunks.map((c) => `${c.title ?? 'Untitled'} (${c.category ?? 'general'})\n${String(c.text ?? '').slice(0, 800)}`).join('\n\n'));
+        return record('searchDatabase', state.ragChunks.map((c) => `${c.title ?? 'Untitled'} (${c.category ?? 'general'}, similarity ${(c.similarity ?? 0).toFixed(2)})\n${String(c.text ?? '').slice(0, 800)}`).join('\n\n'));
       },
     }),
     tool({
@@ -112,7 +115,7 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
       description: 'Search the live web. Call this ONLY when the database did not have enough: something recent or time-sensitive, a topic the database is unlikely to have, or a page that may have changed. Only call this after searchDatabase.',
       inputSchema: z.object({ query: z.string().describe('Plain-words web query') }),
       execute: async ({ query }) => {
-        const results = await tavilySearch(`${query} ${today}`, { env: envObj });
+        const results = await tavilySearch(query, { env: envObj });
         state.liveResults = results ?? [];
         if (!results?.length) return record('searchWeb', 'No web results.');
         return record('searchWeb', results.slice(0, 5).map((r) => `${r.title ?? 'Untitled'} — ${r.url ?? ''}\n${String(r.content ?? '').slice(0, 800)}`).join('\n\n'));
@@ -187,6 +190,28 @@ export async function runAgentTurn({ userId = null, message, history = [], env =
     }),
   ];
 
+  const today = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }).format(new Date());
+  const contextInstructions = `Today is ${today}.
+
+Background about this person, to make the right search. Use it to narrow a search, and never answer it as if they just said it:
+${profileFacts.length ? profileFacts.map((f) => `- ${f}`).join('\n') : '- Nothing known yet.'}
+${personCity ? `\nTheir city is ${personCity}. Give resources in ${personCity} first. If you give a resource in a different city, name that city plainly and do not present it as if it is in ${personCity} or local to them.\n` : ''}
+${journalLines ? `\nRecent notes, for context only:\n${journalLines}\n` : ''}
+Rules for this turn:
+- Do not fabricate information.
+- Respond to the person's prompt. Do not give out information that was not asked for.
+- When the person asks for a resource, including a shelter bed for tonight, ALWAYS call searchDatabase first. Never answer a resource question without searching, even when you already know the entry point. The search results are part of the answer.
+- The profile informs the search. For each resource, decide which of their facts change which result fits them, and include those in the search, so the search returns results that already fit this person. Leave out facts that do not change the answer for this resource. Then still check the results against the profile before presenting them: only present results that fit, or label the ones that do not fit. If the results are split by a fact you do not know, ask only for that fact, in plain words.
+- If a fact needed to find the right resource is missing, ask only for that fact, in plain words. Never ask for a fact already known above.
+- When the person needs immediate shelter in Anaheim or Santa Ana, tell them they must contact City Net to get into emergency shelter. City Net is the only way in, no self-referral, no walk-in. Anaheim City Net (714) 820-9090, Santa Ana City Net (714) 242-3706.
+- For a phone number, say the most recent number available is that number. Do not disclaim a number, do not say it could not be verified, do not tell the person to call to confirm it, and never mention 211 at all.
+- Never simulate a phone call. Never claim a bed is available, or that you called anyone.
+- If the person asks to make an image, a song, or a video, tell them they can make it in Creative Studio from the menu.
+- If the person asks about the app itself, point them to the right place in the menu.
+${planning ? '- You are helping this person plan a goal. Walk through it with them: name the goal; break it into small steps; set a reasonable timeline for each step; add a reminder to each step. Do not invent steps, timelines, or reminders the person did not agree to.\n' : ''}${language === 'es' ? '- Answer in Spanish.\n' : ''}`;
+
+  const generationInstructions = `${PERSONA}\n\n${contextInstructions}`;
+
   const workflowInstructions = `You run the workflow for StreetChat. You do not write the reply to the person. A separate generation model writes it from your results.
 
 Today is ${today}.
@@ -200,7 +225,7 @@ Workflow rules:
 - The profile informs the search. For each resource, decide which of their facts change which result fits them, and include those in the search. Leave out facts that do not change the answer for this resource.
 - Call searchWeb only after searchDatabase, and only when the database did not have enough.
 - Save only what the tools describe, only when the person said it or asked for it. Never invent anything.
-${planning ? '- The person is planning a goal. Save the goal with the steps they agreed to, using saveGoal. Do not invent steps, timelines, or reminders they did not agree to.\n' : ''}- Do the workflow for this message, then stop. Do not write the reply to the person.`;
+${planning ? '- The person is planning a goal. Save the goal with the steps they agreed to, using saveGoal. Do not invent steps, timelines, or reminders they did not agree to.\n' : ''}- Do the workflow for this message, then write a short packet note: what you searched, what you saved, and any fact still missing that the reply needs to ask for. Do not write the reply to the person.`;
 
   // Input: history as real turns, then the current message alone.
   // The current message is the only thing to answer.
@@ -209,66 +234,57 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     { role: 'user', content: String(message) },
   ];
 
-  const workflowTools = userId ? tools : tools.slice(0, 2);
   const result = callModel(openRouter, {
     model: envObj.ORCHESTRATOR_MODEL || AGENT_MODEL,
     instructions: workflowInstructions,
     input,
-    tools: workflowTools,
+    tools,
     toolConcurrency: { round: 1 },
     stopWhen: stepCountIs(10),
   });
-  await result.getText();
-  if (state.searched && state.ragChunks.length < 2) {
-    const results = await tavilySearch(`${String(message)} ${today}`, { env: envObj });
-    if (results?.length) {
-      state.liveResults = results;
-      record('searchWeb', results.slice(0, 5).map((r) => `${r.title ?? 'Untitled'} — ${r.url ?? ''}\n${String(r.content ?? '').slice(0, 800)}`).join('\n\n'));
-    }
-  }
-  const packet = state.toolResults.filter((r) => !r.startsWith('No relevant results') && !r.startsWith('No web results')).join('\n\n');
-  const historyText = Array.isArray(history) ? history.slice(-10).map((t) => String(t.content ?? '')).join('\n') : '';
-  const userContent = [historyText, String(message), packet].filter(Boolean).join('\n\n');
-  const genMessages = [
-    { role: 'system', content: language === 'es' ? `${GLM_SYSTEM_PROMPT}\nReply in Spanish.` : GLM_SYSTEM_PROMPT },
-    { role: 'user', content: userContent },
-  ];
+  const workflowNote = String((await result.getText()) ?? '').trim();
+  const packet = [
+    state.toolResults.length ? `Workflow results:\n${state.toolResults.join('\n\n')}` : 'Workflow results: no search or save was needed for this message.',
+    workflowNote ? `Workflow note: ${workflowNote}` : '',
+  ].filter(Boolean).join('\n\n');
+  // Generation: no tools, swappable by config. Swap the model by
+  // setting GENERATION_MODEL; nothing else changes. Same model
+  // retried within reason, no fallback to another model, ever.
+  const genModel = envObj.GENERATION_MODEL || AGENT_MODEL;
+  const genFireworks = genModel.startsWith('accounts/');
+  const genUrl = genFireworks
+    ? 'https://api.fireworks.ai/inference/v1/chat/completions'
+    : 'https://openrouter.ai/api/v1/chat/completions';
+  const genKey = genFireworks ? envObj.FIREWORKS_API_KEY : apiKey;
+  if (!genKey) throw new Error(genFireworks ? 'Missing env var FIREWORKS_API_KEY.' : 'Missing env var OPENROUTER_API_KEY.');
+  const genMessages = genFireworks
+    ? [
+        { role: 'system', content: GLM_SYSTEM_PROMPT },
+        { role: 'system', content: `${contextInstructions}\n\n${packet}` },
+        ...input,
+      ]
+    : [
+        { role: 'system', content: `${generationInstructions}\n\n${packet}` },
+        ...input,
+      ];
   let reply = '';
   let lastError = null;
-  let saw404 = false;
   for (let attempt = 0; attempt < 3 && !reply; attempt++) {
     try {
-      console.log(JSON.stringify({ event: 'generation_model', model: 'accounts/triadai-546nlu40zy1w/models/inkling-2-small-sft-streetchatv2-r64-20261226', attempt }));
-      const res = await fetch('https://api.fireworks.ai/inference/v1/chat/completions', {
+      const res = await fetch(genUrl, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${envObj.FIREWORKS_API_KEY}`, 'Content-Type': 'application/json' },
+        headers: { Authorization: `Bearer ${genKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: 'accounts/triadai-546nlu40zy1w/models/inkling-2-small-sft-streetchatv2-r64-20261226',
+          model: genModel,
           messages: genMessages,
-          reasoning_effort: 'low',
+          ...(genFireworks ? { service_tier: 'priority', reasoning_effort: 'low' } : {}),
         }),
       });
-      if (!res.ok) { if (res.status === 404) saw404 = true; lastError = new Error(`generation failed: ${res.status} ${await res.text().catch(() => '')}`.slice(0, 300)); continue; }
+      if (!res.ok) { lastError = new Error(`generation failed: ${res.status} ${await res.text().catch(() => '')}`.slice(0, 300)); continue; }
       const data = await res.json();
       reply = String(data.choices?.[0]?.message?.content ?? '').trim();
       if (!reply) lastError = new Error('generation returned no text');
     } catch (e) { lastError = e; }
-  }
-  if (!reply && saw404) {
-    console.log(JSON.stringify({ event: 'generation_model', model: 'accounts/fireworks/models/glm-5p3-flash' }));
-    const res = await fetch('https://api.fireworks.ai/inference/v1/chat/completions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${envObj.FIREWORKS_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: 'accounts/fireworks/models/glm-5p3-flash',
-        messages: genMessages,
-        reasoning_effort: 'low',
-      }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      reply = String(data.choices?.[0]?.message?.content ?? '').trim();
-    }
   }
   if (!reply) throw lastError ?? new Error('generation returned no text');
   return {

@@ -271,6 +271,7 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
   let lastError = null;
   for (let attempt = 0; attempt < 3 && !reply; attempt++) {
     try {
+      console.log(JSON.stringify({ event: 'generation_model', model: genModel, attempt }));
       const res = await fetch(genUrl, {
         method: 'POST',
         headers: { Authorization: `Bearer ${genKey}`, 'Content-Type': 'application/json' },

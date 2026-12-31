@@ -238,6 +238,7 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
   let saw404 = false;
   for (let attempt = 0; attempt < 3 && !reply; attempt++) {
     try {
+      console.log(JSON.stringify({ event: 'generation_model', model: 'accounts/triadai-546nlu40zy1w/models/inkling-2-small-sft-streetchatv2-r64-20261226', attempt }));
       const res = await fetch('https://api.fireworks.ai/inference/v1/chat/completions', {
         method: 'POST',
         headers: { Authorization: `Bearer ${envObj.FIREWORKS_API_KEY}`, 'Content-Type': 'application/json' },
@@ -254,6 +255,7 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     } catch (e) { lastError = e; }
   }
   if (!reply && saw404) {
+    console.log(JSON.stringify({ event: 'generation_model', model: 'accounts/fireworks/models/glm-5p3-flash' }));
     const res = await fetch('https://api.fireworks.ai/inference/v1/chat/completions', {
       method: 'POST',
       headers: { Authorization: `Bearer ${envObj.FIREWORKS_API_KEY}`, 'Content-Type': 'application/json' },

@@ -470,7 +470,8 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           sendJson(res, 401, { error: 'not logged in' });
           return;
         }
-        const user = await getUserById(sql, session.userId);
+        const userRows = await sql`SELECT id, username, display_name, nickname, age, pets, city, profile_facts FROM users WHERE id = ${session.userId}`;
+        const user = userRows[0] ?? null;
         if (!user) {
           sendJson(res, 401, { error: 'not logged in' });
           return;

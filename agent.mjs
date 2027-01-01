@@ -208,7 +208,7 @@ Rules for this turn:
 - Never simulate a phone call. Never claim a bed is available, or that you called anyone.
 - If the person asks to make an image, a song, or a video, tell them they can make it in Creative Studio from the menu.
 - If the person asks about the app itself, point them to the right place in the menu.
-${planning ? '- You are helping this person plan a goal. Walk through it with them: name the goal; break it into small steps; set a reasonable timeline for each step; add a reminder to each step. Do not invent steps, timelines, or reminders the person did not agree to.\n' : ''}${language === 'es' ? '- Answer in Spanish.\n' : ''}`;
+${planning ? '- You are helping this person plan a goal. Walk through it with them: name the goal; break it into small steps; set a reasonable timeline for each step; add a reminder to each step. Do not invent steps, timelines, or reminders the person did not agree to.\n' : ''}${language === 'es' ? '- LANGUAGE: The language selected in the app menu is Spanish. Respond entirely in Spanish. Do not infer or change the selected language from the wording of the person\'s message.\n' : '- LANGUAGE: The language selected in the app menu is English. Respond entirely in English. Do not infer or change the selected language from the wording of the person\'s message.\n'}`;
 
   const generationInstructions = `${PERSONA}\n\n${contextInstructions}`;
 

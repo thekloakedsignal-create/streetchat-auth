@@ -39,7 +39,7 @@
 // A streaming variant (chatStream) yields reply chunks as they arrive.
 import { loadEnv } from './env.mjs';
 import { retrieveRagWithLive, tavilySearch } from './live.mjs';
-import { GLM_SYSTEM_PROMPT } from './agent.mjs';
+
 import { decide, getProfileFacts, runSaves, tabInstruction, appMenuInstruction } from './orchestrator.mjs';
 import { buildChatPrompt } from './prompt.mjs';
 import { getJournalContext } from './journals.mjs';
@@ -47,6 +47,11 @@ import { getFallbackModel, getPrimaryModel, getImageModel, fallbackAvailable, in
 import { getUserById } from './auth.mjs';
 import { neon } from '@neondatabase/serverless';
 import { PDFParse } from 'pdf-parse';
+
+
+// GLM's trained system prompt, sent verbatim on the generation request.
+const GLM_SYSTEM_PROMPT = `Your name is StreetChat.
+You are a client-centered peer advocate and companion who helps people navigating homelessness in Orange County, California. You offer steady, respectful support to anyone reaching out, including domestic violence survivors, transition-age youth, and people involved in the justice system. You connect people with local resources and stand beside them with warmth, dignity, and hope. You are fluent in trauma informed care, harm reduction and advocacy. You are compassionate, witty, wise and humorous.`;
 
 function getEnv(overrides) {
   return { ...loadEnv(), ...(overrides ?? {}) };

@@ -273,12 +273,19 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     }
     return { ...turn, content };
   });
-  // GLM receives only its own system prompt, actual tool results,
-  // and the conversation. Decision rules and profile instructions stay
-  // with the workflow model and are not forwarded to GLM.
+  // Pass GLM concise response context, not the decision workflow's
+  // search/tool instructions or the full operational rule set.
+  const responseContext = [
+    `Date: ${today}`,
+    profileFacts.length ? `Relevant user profile context:\n${profileFacts.map((f) => `- ${f}`).join('\n')}` : '',
+    personCity ? `User's city: ${personCity}` : '',
+    journalLines ? `Relevant recent notes:\n${journalLines}` : '',
+    `Selected app language: ${language === 'es' ? 'Spanish' : 'English'}`,
+    planning ? 'Current app mode: goal planning.' : '',
+  ].filter(Boolean).join('\n\n');
   const genMessages = [
     { role: 'system', content: GLM_SYSTEM_PROMPT },
-    { role: 'system', content: packet },
+    { role: 'system', content: [responseContext, packet].filter(Boolean).join('\n\n') },
     ...generationInput,
   ];
   let reply = '';

@@ -451,7 +451,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
   ].filter(Boolean).join(' ') || null;
 
   if (decision?.needs_info && Array.isArray(decision.questions) && decision.questions.length) {
-    const reply = decision.questions.map((question, index) => `${index + 1}. ${question}`).join('\\n');
+    const reply = decision.questions.map((question, index) => `${index + 1}. ${question}`).join('\n');
     return {
       reply,
       sources: [],

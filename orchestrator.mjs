@@ -46,7 +46,7 @@ export function getOrchestratorModel(envOverrides) {
   if (!apiKey) {
     throw new Error('Missing env var GEMINI_API_KEY — set it in the deployment environment. No decision-model call can be made without it.');
   }
-  return { apiKey, model: env.ORCHESTRATOR_MODEL || ORCHESTRATOR_MODEL };
+  return { apiKey, model: env.GEMINI_DECISION_MODEL || ORCHESTRATOR_MODEL };
 }
 
 async function callOrchestrator(modelConfig, messages) {

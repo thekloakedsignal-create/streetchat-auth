@@ -83,16 +83,15 @@ export async function runAgentTurn({ userId = null, message, history = [], attac
   // Note: gender is NOT in the profile. The app never asks for
   // it and never stores it. If a resource is split by gender,
   // the model has to ask the person.
-  const state = { ragChunks: [], topSimilarity: 0, sufficient: false, liveResults: [], saved: [], toolResults: [], toolCalls: [], databaseSearches: 0 };
-  const record = (name, result) => { state.toolCalls.push(name); state.toolResults.push(`${name}: ${result}`); return result; };
+  const state = { ragChunks: [], topSimilarity: 0, sufficient: false, liveResults: [], saved: [], toolResults: [] };
+  const record = (name, result) => { state.toolResults.push(`${name}: ${result}`); return result; };
 
   const tools = [
     tool({
       name: 'searchDatabase',
-      description: 'Search the StreetChat services database when the person is asking for a concrete resource or needs specific local service information that the database can answer: for example, where to get shelter, food, hygiene, healthcare, housing help, a local program, a service's address or phone number, eligibility, or how to access a named service. Decide from the current request and relevant conversation context whether database information is actually needed. Do not search merely because the person mentions homelessness, housing, a service, or a past experience. Do not search for plain conversation, emotional support, joking, venting, brainstorming, general explanations that do not need local service facts, or questions about the app itself. When you do search, use only profile facts that materially affect which resource fits; leave unrelated facts out.',
+      description: 'Query the StreetChat services database. ALWAYS call this when the person asks for a resource, including a shelter bed for tonight. Never answer a resource question without searching first, even when you already know the entry point. The search results are part of the answer. The person's profile informs the search: for this resource, decide which of their facts change which result fits them, and include those facts in the query, so the search returns results that already fit this person. Leave out facts that do not change the answer for this resource. Do NOT call it for plain chat, joking, venting, feelings, brainstorming, or questions about the app itself.',
       inputSchema: z.object({ query: z.string().describe('Natural-language search query in plain words, not the whole message, with the city when it narrows the search, for example "free meals Anaheim"') }),
       execute: async ({ query }) => {
-        state.databaseSearches += 1;
         // The model writes the query from the person's message plus
         // their profile facts, so it puts in the facts that matter
         // for this resource: pet for a shelter, city for a meal.
@@ -201,7 +200,7 @@ ${journalLines ? `\nRecent notes, for context only:\n${journalLines}\n` : ''}
 Rules for this turn:
 - Do not fabricate information.
 - Respond to the person's prompt. Do not give out information that was not asked for.
-- Decide whether this message actually needs specific local service or resource information. Call searchDatabase when the person is seeking a concrete resource, contact detail, address, eligibility rule, or service-access information that the database can answer. Do not search for general conversation, emotional support, broad explanations, or a mere mention of housing or services. Search only when the information is relevant to the request.
+- When the person asks for a resource, including a shelter bed for tonight, ALWAYS call searchDatabase first. Never answer a resource question without searching, even when you already know the entry point. The search results are part of the answer.
 - The profile informs the search. For each resource, decide which of their facts change which result fits them, and include those in the search, so the search returns results that already fit this person. Leave out facts that do not change the answer for this resource. Then still check the results against the profile before presenting them: only present results that fit, or label the ones that do not fit. If the results are split by a fact you do not know, ask only for that fact, in plain words.
 - If a fact needed to find the right resource is missing, ask only for that fact, in plain words. Never ask for a fact already known above.
 - When the person needs immediate shelter in Anaheim or Santa Ana, tell them they must contact City Net to get into emergency shelter. City Net is the only way in, no self-referral, no walk-in. Anaheim City Net (714) 820-9090, Santa Ana City Net (714) 242-3706.
@@ -222,7 +221,7 @@ ${profileFacts.length ? profileFacts.map((f) => `- ${f}`).join('\n') : '- Nothin
 ${personCity ? `\nTheir city is ${personCity}. Search resources in ${personCity} first.\n` : ''}
 ${journalLines ? `\nRecent notes, for context only:\n${journalLines}\n` : ''}
 Workflow rules:
-- Decide whether this message actually needs specific local service or resource information. Call searchDatabase for concrete resource requests and specific local service facts; do not search for plain conversation, emotional support, broad explanations, or a mere mention of housing or services. Use the current message and relevant context to make that distinction.
+- When the person asks for a resource, including a shelter bed for tonight, ALWAYS call searchDatabase first. Never skip searching, even when you already know the entry point.
 - The profile informs the search. For each resource, decide which of their facts change which result fits them, and include those in the search. Leave out facts that do not change the answer for this resource.
 - Call searchWeb only after searchDatabase, and only when the database did not have enough.
 - Save only what the tools describe, only when the person said it or asked for it. Never invent anything.
@@ -235,9 +234,8 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     { role: 'user', content: String(message) },
   ];
 
-  const workflowModel = envObj.ORCHESTRATOR_MODEL || AGENT_MODEL;
   const result = callModel(openRouter, {
-    model: workflowModel,
+    model: envObj.ORCHESTRATOR_MODEL || AGENT_MODEL,
     instructions: workflowInstructions,
     input,
     tools,
@@ -245,17 +243,9 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     stopWhen: stepCountIs(10),
   });
   await result.getText();
-  console.log(JSON.stringify({
-    event: 'workflow_complete',
-    model: workflowModel,
-    toolCalls: state.toolCalls,
-    databaseSearches: state.databaseSearches,
-    matchedChunks: state.ragChunks.length,
-    topSimilarity: state.topSimilarity,
-  }));
   const packet = state.toolResults.length
     ? `Workflow results:\n${state.toolResults.join('\n\n')}`
-    : 'No tools were called. If the person is asking for a specific local resource, service contact, address, phone number, eligibility rule, or service availability, do not invent or supply details from memory. Say that no grounded search results are available. Otherwise, respond normally to the actual message.';
+    : 'Workflow results: no search or save was needed for this message.';
   // Generation: no tools, swappable by config. Swap the model by
   // setting GENERATION_MODEL; nothing else changes. Same model
   // retried within reason, no fallback to another model, ever.
@@ -289,10 +279,9 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     `Selected app language: ${language === 'es' ? 'Spanish' : 'English'}`,
     planning ? 'Current app mode: goal planning.' : '',
   ].filter(Boolean).join('\n\n');
-  const responseRules = `Response rules:\n- Do not fabricate information.\n- Only give specific local resource details when they are supported by the actual database or web tool results in the workflow packet.\n- If a specific resource is requested but the packet contains no relevant search results, say plainly that you do not have grounded information for it. Do not fill gaps with remembered or guessed addresses, phone numbers, eligibility, hours, or availability.\n- Never claim that a bed or service is available unless the tool results explicitly establish availability.`;
   const genMessages = [
     { role: 'system', content: GLM_SYSTEM_PROMPT },
-    { role: 'system', content: [responseContext, responseRules, packet].filter(Boolean).join('\n\n') },
+    { role: 'system', content: [responseContext, packet].filter(Boolean).join('\n\n') },
     ...generationInput,
   ];
   let reply = '';
@@ -323,8 +312,7 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     sufficient: state.sufficient,
     topSimilarity: state.topSimilarity,
     saved: state.saved,
-    searched: state.databaseSearches > 0,
-    databaseSearches: state.databaseSearches,
+    searched: state.ragChunks.length > 0,
     live: state.liveResults,
     profileFacts,
   };

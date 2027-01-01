@@ -404,233 +404,60 @@ function publicSources(chunks) {
  *   live carries the Tavily/re-fetch summary when retrieval ran.
  */
 export async function chat({ userId = null, message, history = [], topK = 8, category = null, env = null, attachments = [], language = 'en', planning = false } = {}) {
-  // attachments: already-normalized by normalizeAttachments() (the
-  // webhook does that); anything not in that shape is dropped here.
   const atts = (Array.isArray(attachments) ? attachments : []).filter(
-    (a) => a && ((a.kind === 'image' && typeof a.dataUrl === 'string' && a.dataUrl.startsWith('data:image/')) || (a.kind === 'text' && typeof a.text === 'string' && a.text.trim())),
+    (a) => a && (
+      (a.kind === 'image' && typeof a.dataUrl === 'string' && a.dataUrl.startsWith('data:image/')) ||
+      (a.kind === 'text' && typeof a.text === 'string' && a.text.trim())
+    ),
   );
   let effectiveMessage = message;
-  let forceSkipRetrieval = false;
   if ((!message || !String(message).trim()) && atts.length) {
     effectiveMessage = 'I attached a file. Tell me what it shows and what I should know about it.';
-    forceSkipRetrieval = true;
   }
   if (!effectiveMessage || !String(effectiveMessage).trim()) throw new Error('chat: message is required.');
+
   const envObj = getEnv(env);
-  // The person's app language ('es' or 'en'). Anything else is English.
   const lang = language === 'es' ? 'es' : 'en';
-
-  // Fail fast on the model before spending a gateway call on retrieval.
-  // TEMPORARY (Rose 2026-11-29): Ernie while the main model trains —
-  // see ROUTE_ALL_TO_ERNIE in model.mjs. Featherless is bypassed,
-  // not removed.
-  // Photos: Ernie rejects image input (404 "No endpoints found that
-  // support image input"), so a turn carrying a photo goes to the
-  // vision-capable image model instead. Text-only turns use the
-  // primary as before.
-  const hasImage = atts.some((a) => a.kind === 'image');
-  const model = hasImage ? getImageModel(envObj) : getPrimaryModel(envObj);
-
   let user = null;
   if (userId) {
     const sql = neon(envObj.DATABASE_URL);
     user = await getUserById(sql, userId);
   }
 
-  // Text-only turns go through the one tool-calling agent call
-  // (agent.mjs): the model calls real tools, gets real results back,
-  // and answers the person. The old decider + prompt pile + main
-  // model path below is kept only for turns carrying a photo, which
-  // the agent model does not read.
-  if (!hasImage) {
-    const agent = await runAgentTurn({ userId, message: effectiveMessage, history, env: envObj, language: lang, planning });
-    const reply = cleanReply(agent.reply);
-    return {
-      reply,
-      sources: publicSources(agent.sources ?? []),
-      journalUsed: agent.journalUsed,
-      sufficient: agent.sufficient,
-      confidence: agent.sufficient ? 'high' : 'none',
-      topSimilarity: agent.topSimilarity,
-      hotlinesMatched: [],
-      retrieved: agent.searched,
-      usedFallback: false,
-      orchestrator: {
-        needsSearch: agent.searched,
-        searchQuery: null,
-        needsWeb: (agent.live ?? []).length > 0,
-        tab: null,
-        saved: agent.saved,
-      },
-      gate: { reason: 'agent', needSim: null, chatSim: null, margin: null, keywordBoost: 0 },
-      live: (agent.live ?? []).length ? { source: 'tavily', searched: true, results: agent.live.length, note: null } : null,
-      retries: 0,
-      thinkingOnly: false,
-      user: user ? { id: user.id, username: user.username, displayName: user.display_name } : null,
-    };
-  }
-
-  const { gate, rag, journals, decision, profileFacts } = await gatherContext({ message: effectiveMessage, topK, category, userId, envObj, history, forceSkipRetrieval, language: lang, planning });
-
-  // Orchestrator saves (backend only): memory, and anything the person
-  // explicitly asked to save — a contact, an appointment, a goal.
-  // Runs before the prompt, so the main model can confirm the save.
-  let saved = [];
-  if (decision && userId) {
-    try {
-      const sql = neon(envObj.DATABASE_URL);
-      ({ saved } = await runSaves({ sql, userId, decision, env: envObj }));
-    } catch (e) {
-      console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_saves_failed', error: String(e?.message ?? e).slice(0, 200) }));
-    }
-  }
-  // Missing facts: the questions go out as a block instead of an answer —
-  // no search ran, no model call happens this turn. The person's answers
-  // inform the next search.
-  if (decision?.needs_info && Array.isArray(decision.questions) && decision.questions.length) {
-    return {
-      reply: null,
-      questions: decision.questions,
-      sources: [],
-      journalUsed: { personal: journals.personal.length, general: journals.general.length },
-      sufficient: false,
-      confidence: 'none',
-      topSimilarity: 0,
-      hotlinesMatched: [],
-      retrieved: false,
-      usedFallback: false,
-      orchestrator: decision ? {
-        needsSearch: decision.needs_search,
-        searchQuery: decision.search_query,
-        needsWeb: false,
-        needsInfo: true,
-        tab: decision.tab,
-        saved,
-      } : null,
-      gate: {
-        reason: gate.reason,
-        needSim: gate.semantic?.needSim ?? null,
-        chatSim: gate.semantic?.chatSim ?? null,
-        margin: gate.semantic?.margin ?? null,
-        keywordBoost: gate.semantic?.keywordBoost ?? 0,
-      },
-      live: null,
-      retries: 0,
-      thinkingOnly: false,
-      user: user ? { id: user.id, username: user.username, displayName: user.display_name } : null,
-    };
-  }
-  // Rose's own prompts for this turn (see prompt.mjs): a save
-  // confirmation, the Creative Studio pointer — and only when the person
-  // asks to make an image, a song, or a video — the app-menu pointer,
-  // only when the person is asking about the app itself — or an
-  // instruction from the decider about something the person must be
-  // told. Nothing else rides here.
-  const notes = [];
-  const tabNote = decision ? tabInstruction(decision) : null;
-  if (tabNote) notes.push(tabNote);
-  const appMenuNote = decision ? appMenuInstruction(decision) : null;
-  if (appMenuNote) notes.push(appMenuNote);
-  if (decision?.creative_type) {
-    notes.push(`The person wants to make a ${decision.creative_type}${decision.creative_prompt ? `: ${decision.creative_prompt}` : ''}. Tell them they can make it in Creative Studio from the menu.`);
-  }
-  if (decision?.inform) notes.push(decision.inform);
-  if (planning) notes.push('You are helping this person plan a goal. Walk through it with them, in this order: name the goal; break it into small steps; set a reasonable timeline for each step; add a reminder to each step. Search results are provided when the process needs real information, like how to get an ID or how the CES process works. Do not invent steps, timelines, or reminders the person did not agree to.');
-  const orchestratorNote = notes.length ? notes.join(' ') : null;
-
-  const messages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts, orchestratorNote, language: lang, profileFacts });
-
-  // TEMPORARY (Rose 2026-11-29): the primary model is Ernie while the
-  // main model trains (see ROUTE_ALL_TO_ERNIE in model.mjs). Only after
-  // three failed primary responses does the live OpenRouter fallback
-  // model answer — a real model call, never a pre-written script. The
-  // fallback uses the same system prompt (PERSONA) — the golden exemplar
-  // is out. If no fallback key is set, the primary error propagates as
-  // before.
-  let res;
-  let usedFallback = false;
-  let activeMessages = messages;
-  let imageDropped = false;
-  try {
-    res = await invokeWithRetries(model, messages, { maxAttempts: 3 });
-  } catch (err) {
-    if (hasImage) {
-      // The fallback (Ernie) cannot read images either — sending it the
-      // same messages would fail the same way. Answer from the words
-      // instead, and say plainly the photo could not be read (below).
-      const textMessages = promptFor({ journals, rag, history, message: effectiveMessage, gate, attachments: atts.filter((a) => a.kind !== 'image'), orchestratorNote, language: lang, profileFacts });
-      res = await invokeWithRetries(getFallbackModel(envObj), textMessages, { maxAttempts: 2 });
-      activeMessages = textMessages;
-      usedFallback = true;
-      imageDropped = true;
-    } else {
-      if (!fallbackAvailable(envObj)) throw err;
-      const fallbackModel = getFallbackModel(envObj);
-      res = await invokeWithRetries(fallbackModel, activeMessages, { maxAttempts: 2 });
-      usedFallback = true;
-    }
-  }
-  let reply = replyText(res);
-  let retries = 0;
-  let thinkingOnly = isThinkingOnly(reply);
-  // The model sometimes answers with only a thinking preamble and stops.
-  // One retry with a warmer temperature usually gets the direct answer.
-  // If the retry also only thinks, do NOT serve the thinking to the
-  // person — return a short honest message instead. The retry uses
-  // whichever model answered.
-  if (thinkingOnly) {
-    const retryModel = usedFallback
-      ? getFallbackModel(envObj, { temperature: 0.7 })
-      : hasImage
-        ? getImageModel(envObj, { temperature: 0.7 })
-        : getPrimaryModel(envObj, { temperature: 0.7 });
-    const retryRes = await invokeWithRetries(retryModel, activeMessages);
-    const retryReply = replyText(retryRes);
-    retries = 1;
-    if (!isThinkingOnly(retryReply)) {
-      reply = retryReply;
-      thinkingOnly = false;
-    } else {
-      reply = "Sorry, I couldn't get an answer right now. Try again in a bit.";
-    }
-  }
-
-  // The photo could not be read (the image model failed and the answer
-  // came from the words alone). Say so plainly instead of pretending
-  // the photo was seen.
-  if (imageDropped) {
-    reply = `${reply}\n\nHeads up: I couldn't read the photo you sent, so this answer is from your message only. Try sending the photo again in a bit.`;
-  }
-
+  // Every turn uses the same workflow. Images and extracted documents
+  // are inputs to the generation model, not a separate chat architecture.
+  const agent = await runAgentTurn({
+    userId,
+    message: effectiveMessage,
+    history,
+    attachments: atts,
+    env: envObj,
+    language: lang,
+    planning,
+    topK,
+  });
+  const reply = cleanReply(agent.reply);
   return {
     reply,
-    sources: publicSources(rag ? rag.chunks : []),
-    journalUsed: { personal: journals.personal.length, general: journals.general.length },
-    sufficient: rag ? rag.sufficient : false,
-    confidence: rag ? rag.confidence : 'none',
-    topSimilarity: rag ? rag.topSimilarity : 0,
-    hotlinesMatched: rag ? rag.hotlinesMatched : [],
-    retrieved: gate.retrieve,
-    usedFallback,
-    orchestrator: decision ? {
-      needsSearch: decision.needs_search,
-      searchQuery: decision.search_query,
-      needsWeb: rag?.live?.searched ?? false,
-      tab: decision.tab,
-      saved,
-    } : null,
-    gate: {
-      reason: gate.reason,
-      needSim: gate.semantic?.needSim ?? null,
-      chatSim: gate.semantic?.chatSim ?? null,
-      margin: gate.semantic?.margin ?? null,
-      keywordBoost: gate.semantic?.keywordBoost ?? 0,
+    sources: publicSources(agent.sources ?? []),
+    journalUsed: agent.journalUsed,
+    sufficient: agent.sufficient,
+    confidence: agent.sufficient ? 'high' : 'none',
+    topSimilarity: agent.topSimilarity,
+    hotlinesMatched: [],
+    retrieved: agent.searched,
+    usedFallback: false,
+    orchestrator: {
+      needsSearch: agent.searched,
+      searchQuery: null,
+      needsWeb: (agent.live ?? []).length > 0,
+      tab: null,
+      saved: agent.saved,
     },
-    live: rag
-      ? { source: rag.live.source, searched: rag.live.searched, results: rag.live.results.length, note: rag.live.note }
-      : null,
-    retries,
-    thinkingOnly,
+    gate: { reason: 'agent', needSim: null, chatSim: null, margin: null, keywordBoost: 0 },
+    live: (agent.live ?? []).length ? { source: 'tavily', searched: true, results: agent.live.length, note: null } : null,
+    retries: 0,
+    thinkingOnly: false,
     user: user ? { id: user.id, username: user.username, displayName: user.display_name } : null,
   };
 }

@@ -218,14 +218,17 @@ export function parseOrchestratorJson(text, message) {
  * signed-in user, means no known facts — never a failed turn, and
  * never journal notes as a substitute.
  */
-export async function getProfileFacts({ userId = null, env = null } = {}) {
+export async function getProfileFacts({ userId = null, env = null, user = null } = {}) {
   if (!userId) return [];
   try {
-    const e = { ...loadEnv(), ...(env ?? {}) };
-    if (!e.DATABASE_URL) return [];
-    const sql = neon(e.DATABASE_URL);
-    const rows = await sql`SELECT display_name, nickname, age, pets, city, profile_facts FROM users WHERE id = ${userId}`;
-    const p = rows[0];
+    let p = user;
+    if (!p) {
+      const e = { ...loadEnv(), ...(env ?? {}) };
+      if (!e.DATABASE_URL) return [];
+      const sql = neon(e.DATABASE_URL);
+      const rows = await sql`SELECT display_name, nickname, age, pets, city, profile_facts FROM users WHERE id = ${userId}`;
+      p = rows[0];
+    }
     if (!p) return [];
     const facts = [];
     if (p.display_name) facts.push(`name is ${p.display_name}`);

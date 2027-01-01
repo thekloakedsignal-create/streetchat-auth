@@ -470,8 +470,7 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
           sendJson(res, 401, { error: 'not logged in' });
           return;
         }
-        const userRows = await sql`SELECT id, username, display_name, nickname, age, pets, city, profile_facts FROM users WHERE id = ${session.userId}`;
-        const user = userRows[0] ?? null;
+        const user = await getUserById(sql, session.userId);
         if (!user) {
           sendJson(res, 401, { error: 'not logged in' });
           return;
@@ -500,7 +499,8 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
         }
         const history = Array.isArray(body.history) ? body.history : [];
         const language = body.language === 'es' ? 'es' : 'en';
-        const user = await getUserById(sql, session.userId);
+        const userRows = await sql`SELECT id, username, display_name, nickname, age, pets, city, profile_facts FROM users WHERE id = ${session.userId}`;
+        const user = userRows[0] ?? null;
         // Threads: the page sends the thread this turn belongs to, or
         // nothing for a fresh chat. A fresh chat starts a new thread,
         // named from this first message; an unknown thread id (another

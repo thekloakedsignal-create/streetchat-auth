@@ -1,8 +1,10 @@
 // agent.mjs — StreetChat, one tool-calling turn.
 //
-// One sequential workflow-model request. The SDK executes any tools
-// returned in that response; the generation model then writes the reply.
-// No second workflow-model request is made.
+// One call, following the OpenRouter Client Tools doc:
+// the model suggests tools, the SDK runs them, the results go back
+// to the model, and the model gives the final answer to the person.
+// You do not write your own agentic loop, you do not match call IDs,
+// you do not append output items yourself. callModel does that.
 //
 // Tools are real functions. searchDatabase actually searches the
 // RAG database and returns real chunks. saveMemory actually saves.
@@ -14,7 +16,7 @@
 // - tool_choice auto (the model decides), tools run one at a time
 //   (toolConcurrency round 1, the sequential equivalent of
 //   parallel_tool_calls false).
-// - stopWhen stepCountIs(1): one workflow-model request per turn.
+// - stopWhen stepCountIs(10): the loop cannot run forever.
 // - No interleaved thinking, no streaming: this is a chat turn,
 //   and interleaved thinking increases latency.
 // - Relevance gate in searchDatabase: real resource queries score
@@ -238,15 +240,15 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     input,
     tools,
     toolConcurrency: { round: 1 },
-    stopWhen: stepCountIs(1),
+    stopWhen: stepCountIs(10),
   });
   await result.getText();
   const packet = state.toolResults.length
     ? `Workflow results:\n${state.toolResults.join('\n\n')}`
     : 'Workflow results: no search or save was needed for this message.';
   // Generation: no tools, swappable by config. Swap the model by
-  // setting GENERATION_MODEL; nothing else changes. One request, with
-  // no retry or fallback to another model.
+  // setting GENERATION_MODEL; nothing else changes. Same model
+  // retried within reason, no fallback to another model, ever.
   const genModel = envObj.GENERATION_MODEL || AGENT_MODEL;
   const genFireworks = genModel.startsWith('accounts/');
   const genUrl = genFireworks
@@ -282,23 +284,27 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     { role: 'system', content: [responseContext, packet].filter(Boolean).join('\n\n') },
     ...generationInput,
   ];
-  console.log(JSON.stringify({ event: 'generation_model', model: genModel }));
-  const res = await fetch(genUrl, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${genKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: genModel,
-      messages: genMessages,
-      ...(genFireworks ? { service_tier: 'priority', reasoning_effort: 'low' } : {}),
-    }),
-  });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '');
-    throw new Error(`generation failed: ${res.status} ${detail}`.slice(0, 300));
+  let reply = '';
+  let lastError = null;
+  for (let attempt = 0; attempt < 3 && !reply; attempt++) {
+    try {
+      console.log(JSON.stringify({ event: 'generation_model', model: genModel, attempt }));
+      const res = await fetch(genUrl, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${genKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: genModel,
+          messages: genMessages,
+          ...(genFireworks ? { service_tier: 'priority', reasoning_effort: 'low' } : {}),
+        }),
+      });
+      if (!res.ok) { lastError = new Error(`generation failed: ${res.status} ${await res.text().catch(() => '')}`.slice(0, 300)); continue; }
+      const data = await res.json();
+      reply = String(data.choices?.[0]?.message?.content ?? '').trim();
+      if (!reply) lastError = new Error('generation returned no text');
+    } catch (e) { lastError = e; }
   }
-  const data = await res.json();
-  const reply = String(data.choices?.[0]?.message?.content ?? '').trim();
-  if (!reply) throw new Error('generation returned no text');
+  if (!reply) throw lastError ?? new Error('generation returned no text');
   return {
     reply,
     sources: state.ragChunks,

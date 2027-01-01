@@ -39,7 +39,7 @@
 // A streaming variant (chatStream) yields reply chunks as they arrive.
 import { loadEnv } from './env.mjs';
 import { retrieveRagWithLive, tavilySearch } from './live.mjs';
-
+import { runAgentTurn } from './agent.mjs';
 import { decide, getProfileFacts, runSaves, tabInstruction, appMenuInstruction } from './orchestrator.mjs';
 import { buildChatPrompt } from './prompt.mjs';
 import { getJournalContext } from './journals.mjs';
@@ -47,11 +47,6 @@ import { getFallbackModel, getPrimaryModel, getImageModel, fallbackAvailable, in
 import { getUserById } from './auth.mjs';
 import { neon } from '@neondatabase/serverless';
 import { PDFParse } from 'pdf-parse';
-
-
-// GLM's trained system prompt, sent verbatim on the generation request.
-const GLM_SYSTEM_PROMPT = `Your name is StreetChat.
-You are a client-centered peer advocate and companion who helps people navigating homelessness in Orange County, California. You offer steady, respectful support to anyone reaching out, including domestic violence survivors, transition-age youth, and people involved in the justice system. You connect people with local resources and stand beside them with warmth, dignity, and hope. You are fluent in trauma informed care, harm reduction and advocacy. You are compassionate, witty, wise and humorous.`;
 
 function getEnv(overrides) {
   return { ...loadEnv(), ...(overrides ?? {}) };
@@ -181,15 +176,20 @@ function answeredQuestions(history) {
   return { request: String(req.content ?? ''), historyBefore: history.slice(0, -2) };
 }
 
-async function gatherContext({ message, topK, category, userId, user = null, envObj, history = [], forceSkipRetrieval = false, language = 'en', planning = false }) {
+async function gatherContext({ message, topK, category, userId, envObj, history = [], forceSkipRetrieval = false, language = 'en', planning = false }) {
   if (forceSkipRetrieval) {
     const journals = await safeJournalContext({ userId, queryText: message, envObj });
     return { gate: { retrieve: false, reason: 'attachment-only' }, rag: null, journals, decision: null, profileFacts: [] };
   }
-  // Profile facts are already on the authenticated user object from the
-  // route boundary. Build them in memory, then call the decision model
-  // before journal retrieval, embeddings, or other context work.
-  const profileFacts = await getProfileFacts({ userId, env: envObj, user });
+  // Known facts first: the person's PROFILE (city, age, pets, name) —
+  // the decider writes its search query from the prompt and the profile,
+  // and the profile also feeds the main model's reply, so the model
+  // knows who it is talking to. Journal notes are NOT decider facts:
+  // they are for conversation and relational maintenance, and feed the
+  // main model's prompt instead (knownJournals, returned below). A
+  // profile failure just means no known facts, never a failed turn.
+  const knownJournals = await safeJournalContext({ userId, queryText: message, envObj });
+  const profileFacts = await getProfileFacts({ userId, env: envObj });
   // Orchestrator first. On any failure, the turn goes on without it.
   let decision = null;
   // Step 1-4: if this message answers the decider's questions, hand
@@ -226,7 +226,7 @@ async function gatherContext({ message, topK, category, userId, user = null, env
     return {
       gate: { retrieve: false, reason: 'needs-info', semantic: null, keyword: { matched: false, signals: [] }, queryEmbedding: null },
       rag: null,
-      journals: EMPTY_JOURNALS,
+      journals: knownJournals,
       decision,
       profileFacts,
     };
@@ -240,9 +240,8 @@ async function gatherContext({ message, topK, category, userId, user = null, env
   };
   if (!decision.needs_search) {
     // No search needed means no search — the database stays shut.
-    // Load journal context only after the decision is complete.
-    const journals = await safeJournalContext({ userId, queryText: message, envObj });
-    return { gate, rag: null, journals, decision, profileFacts };
+    // The journal still feeds the reply: it is conversation, not retrieval.
+    return { gate, rag: null, journals: knownJournals, decision, profileFacts };
   }
   // The orchestrator's search_query is exactly what the embedding
   // model pulls — not the whole message. The web leg runs only when
@@ -404,7 +403,7 @@ function publicSources(chunks) {
  *   retrieval (plain conversation); gate carries the reason + scores;
  *   live carries the Tavily/re-fetch summary when retrieval ran.
  */
-export async function chat({ userId = null, user: suppliedUser = null, message, history = [], topK = 8, category = null, env = null, attachments = [], language = 'en', planning = false } = {}) {
+export async function chat({ userId = null, message, history = [], topK = 8, category = null, env = null, attachments = [], language = 'en', planning = false } = {}) {
   const atts = (Array.isArray(attachments) ? attachments : []).filter(
     (a) => a && (
       (a.kind === 'image' && typeof a.dataUrl === 'string' && a.dataUrl.startsWith('data:image/')) ||
@@ -419,134 +418,50 @@ export async function chat({ userId = null, user: suppliedUser = null, message, 
 
   const envObj = getEnv(env);
   const lang = language === 'es' ? 'es' : 'en';
-  let user = suppliedUser;
-  if (userId && !user) {
+  let user = null;
+  if (userId) {
     const sql = neon(envObj.DATABASE_URL);
     user = await getUserById(sql, userId);
   }
 
-  // The existing decision workflow runs first. The server performs its
-  // retrieval and save actions, then hands the completed prompt to GLM.
-  const { gate, rag, journals, decision, profileFacts } = await gatherContext({
-    message: effectiveMessage,
-    topK,
-    category,
+  // Every turn uses the same workflow. Images and extracted documents
+  // are inputs to the generation model, not a separate chat architecture.
+  const agent = await runAgentTurn({
     userId,
-    user,
-    envObj,
+    message: effectiveMessage,
     history,
+    attachments: atts,
+    env: envObj,
     language: lang,
     planning,
+    topK,
   });
-
-  let saved = [];
-  if (decision) {
-    const sql = envObj.DATABASE_URL ? neon(envObj.DATABASE_URL) : null;
-    const result = await runSaves({ sql, userId, decision, env: envObj });
-    saved = result.saved ?? [];
-  }
-
-  const orchestratorNote = [
-    decision ? tabInstruction(decision) : null,
-    decision ? appMenuInstruction(decision) : null,
-    decision?.inform ?? null,
-  ].filter(Boolean).join(' ') || null;
-
-  if (decision?.needs_info && Array.isArray(decision.questions) && decision.questions.length) {
-    const reply = decision.questions.map((question, index) => `${index + 1}. ${question}`).join('\n');
-    return {
-      reply,
-      sources: [],
-      journalUsed: { personal: journals.personal.length, general: journals.general.length },
-      sufficient: false,
-      confidence: 'none',
-      topSimilarity: 0,
-      hotlinesMatched: [],
-      retrieved: false,
-      usedFallback: false,
-      orchestrator: { needsSearch: false, searchQuery: null, needsWeb: false, tab: decision.tab, saved },
-      gate: { reason: 'needs-info', needSim: null, chatSim: null, margin: null, keywordBoost: 0 },
-      live: null,
-      retries: 0,
-      thinkingOnly: false,
-      user: user ? { id: user.id, username: user.username, displayName: user.display_name } : null,
-    };
-  }
-
-  const messages = promptFor({
-    journals,
-    rag,
-    history,
-    message: effectiveMessage,
-    gate,
-    attachments: atts,
-    orchestratorNote,
-    language: lang,
-    profileFacts,
-    systemPrompt: GLM_SYSTEM_PROMPT,
-  });
-
-  // GLM generation runs once, after the decision model and server-side work.
-  const genModel = envObj.GENERATION_MODEL;
-  if (!genModel || !genModel.startsWith('accounts/')) {
-    throw new Error('GENERATION_MODEL must be the account-qualified Fireworks GLM model ID.');
-  }
-  const genKey = envObj.FIREWORKS_API_KEY;
-  if (!genKey) throw new Error('Missing env var FIREWORKS_API_KEY.');
-  const openAIMessages = messages.map((msg) => {
-    const type = typeof msg?.getType === 'function' ? msg.getType()
-      : typeof msg?._getType === 'function' ? msg._getType()
-      : msg?.role;
-    const role = type === 'system' ? 'system'
-      : type === 'ai' || type === 'assistant' ? 'assistant'
-      : 'user';
-    let content = msg?.content;
-    if (typeof content !== 'string' && !Array.isArray(content)) content = String(content ?? '');
-    return { role, content };
-  });
-  const res = await fetch('https://api.fireworks.ai/inference/v1/chat/completions', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${genKey}`, 'Content-Type': 'application/json' },
-    signal: AbortSignal.timeout(60000),
-    body: JSON.stringify({
-      model: genModel,
-      messages: openAIMessages,
-      service_tier: 'priority',
-      reasoning_effort: 'low',
-    }),
-  });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '');
-    throw new Error(`generation failed: ${res.status} ${detail}`.slice(0, 300));
-  }
-  const data = await res.json();
-  const reply = cleanReply(data.choices?.[0]?.message?.content ?? '');
-  if (!reply) throw new Error('generation model returned no text.');
-
+  const reply = cleanReply(agent.reply);
   return {
     reply,
-    sources: publicSources(rag?.chunks ?? []),
-    journalUsed: { personal: journals.personal.length, general: journals.general.length },
-    sufficient: rag?.sufficient ?? false,
-    confidence: rag?.confidence ?? 'none',
-    topSimilarity: rag?.topSimilarity ?? 0,
-    hotlinesMatched: rag?.hotlinesMatched ?? [],
-    retrieved: Boolean(gate.retrieve && rag),
+    sources: publicSources(agent.sources ?? []),
+    journalUsed: agent.journalUsed,
+    sufficient: agent.sufficient,
+    confidence: agent.sufficient ? 'high' : 'none',
+    topSimilarity: agent.topSimilarity,
+    hotlinesMatched: [],
+    retrieved: agent.searched,
     usedFallback: false,
     orchestrator: {
-      needsSearch: Boolean(decision?.needs_search),
-      searchQuery: decision?.search_query ?? null,
-      needsWeb: Boolean(rag?.live?.searched),
-      tab: decision?.tab ?? null,
-      saved,
+      needsSearch: agent.searched,
+      searchQuery: null,
+      needsWeb: (agent.live ?? []).length > 0,
+      tab: null,
+      saved: agent.saved,
     },
-    gate: { reason: gate.reason, needSim: null, chatSim: null, margin: null, keywordBoost: 0 },
-    live: rag?.live ?? null,
+    gate: { reason: 'agent', needSim: null, chatSim: null, margin: null, keywordBoost: 0 },
+    live: (agent.live ?? []).length ? { source: 'tavily', searched: true, results: agent.live.length, note: null } : null,
     retries: 0,
-    thinkingOnly: isThinkingOnly(reply),
+    thinkingOnly: false,
     user: user ? { id: user.id, username: user.username, displayName: user.display_name } : null,
   };
 }
+
 /**
  * Streaming variant. Yields reply text chunks as they arrive from the model.
  * Same retrieval + prompt as chat(); the returned value is an async generator.

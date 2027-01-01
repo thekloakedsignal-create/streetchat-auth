@@ -235,7 +235,7 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
   ];
 
   const result = callModel(openRouter, {
-    model: envObj.ORCHESTRATOR_MODEL || AGENT_MODEL,
+    model: envObj.GEMINI_AGENT_MODEL || AGENT_MODEL,
     instructions: workflowInstructions,
     input,
     tools,
@@ -246,16 +246,14 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
   const packet = state.toolResults.length
     ? `Workflow results:\n${state.toolResults.join('\n\n')}`
     : 'Workflow results: no search or save was needed for this message.';
-  // Generation: no tools, swappable by config. Swap the model by
-  // setting GENERATION_MODEL; nothing else changes. Same model
-  // retried within reason, no fallback to another model, ever.
-  const genModel = envObj.GENERATION_MODEL || AGENT_MODEL;
-  const genFireworks = genModel.startsWith('accounts/');
-  const genUrl = genFireworks
-    ? 'https://api.fireworks.ai/inference/v1/chat/completions'
-    : 'https://openrouter.ai/api/v1/chat/completions';
-  const genKey = genFireworks ? envObj.FIREWORKS_API_KEY : apiKey;
-  if (!genKey) throw new Error(genFireworks ? 'Missing env var FIREWORKS_API_KEY.' : 'Missing env var OPENROUTER_API_KEY.');
+  // Generation is always the account-qualified Fireworks fine-tune. No fallback model.
+  const genModel = envObj.GENERATION_MODEL;
+  if (!genModel || !genModel.startsWith('accounts/')) {
+    throw new Error('GENERATION_MODEL must be the account-qualified Fireworks fine-tuned model ID. No alternate generation model is used.');
+  }
+  const genUrl = 'https://api.fireworks.ai/inference/v1/chat/completions';
+  const genKey = envObj.FIREWORKS_API_KEY;
+  if (!genKey) throw new Error('Missing env var FIREWORKS_API_KEY.');
   // Keep workflow input textual, but pass uploaded material to the
   // generation model in the same turn. Fireworks GLM accepts the
   // OpenAI-compatible image_url content shape.

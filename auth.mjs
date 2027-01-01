@@ -204,8 +204,8 @@ export async function changePhrase(sql, { userId, currentPhrase, newPhrase }) {
 
 export async function getUserById(sql, userId) {
   const rows = await sql`
-    SELECT id, username, display_name, nickname, age, pets, city, profile_facts,
-      status, created_at, last_login_at, sms_terms_accepted_at, sms_terms_version
+    SELECT id, username, display_name, status, created_at, last_login_at,
+      sms_terms_accepted_at, sms_terms_version
     FROM users WHERE id = ${userId}`;
   return rows[0] ?? null;
 }

@@ -1,10 +1,8 @@
 // agent.mjs — StreetChat, one tool-calling turn.
 //
-// One call, following the OpenRouter Client Tools doc:
-// the model suggests tools, the SDK runs them, the results go back
-// to the model, and the model gives the final answer to the person.
-// You do not write your own agentic loop, you do not match call IDs,
-// you do not append output items yourself. callModel does that.
+// One sequential workflow-model request. The SDK executes any tools
+// returned in that response; the generation model then writes the reply.
+// No second workflow-model request is made.
 //
 // Tools are real functions. searchDatabase actually searches the
 // RAG database and returns real chunks. saveMemory actually saves.
@@ -16,7 +14,7 @@
 // - tool_choice auto (the model decides), tools run one at a time
 //   (toolConcurrency round 1, the sequential equivalent of
 //   parallel_tool_calls false).
-// - stopWhen stepCountIs(10): the loop cannot run forever.
+// - stopWhen stepCountIs(1): one workflow-model request per turn.
 // - No interleaved thinking, no streaming: this is a chat turn,
 //   and interleaved thinking increases latency.
 // - Relevance gate in searchDatabase: real resource queries score
@@ -247,8 +245,8 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     ? `Workflow results:\n${state.toolResults.join('\n\n')}`
     : 'Workflow results: no search or save was needed for this message.';
   // Generation: no tools, swappable by config. Swap the model by
-  // setting GENERATION_MODEL; nothing else changes. Same model
-  // retried within reason, no fallback to another model, ever.
+  // setting GENERATION_MODEL; nothing else changes. One request, with
+  // no retry or fallback to another model.
   const genModel = envObj.GENERATION_MODEL || AGENT_MODEL;
   const genFireworks = genModel.startsWith('accounts/');
   const genUrl = genFireworks

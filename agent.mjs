@@ -243,9 +243,9 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     stopWhen: stepCountIs(10),
   });
   await result.getText();
-  const toolResultsContext = state.toolResults.length
-    ? `Tool results:\n${state.toolResults.join('\n\n')}`
-    : 'No tool calls were needed for this message.';
+  const packet = state.toolResults.length
+    ? `Workflow results:\n${state.toolResults.join('\n\n')}`
+    : 'Workflow results: no search or save was needed for this message.';
   // Generation: no tools, swappable by config. Swap the model by
   // setting GENERATION_MODEL; nothing else changes. Same model
   // retried within reason, no fallback to another model, ever.
@@ -273,15 +273,15 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
   });
   const responseContext = [
     `Date: ${today}`,
-    profileFacts.length ? `User profile:\n${profileFacts.map((f) => `- ${f}`).join('\n')}` : '',
-    personCity ? `User city: ${personCity}` : '',
-    journalLines ? `Recent notes:\n${journalLines}` : '',
-    `Selected language: ${language === 'es' ? 'Spanish' : 'English'}`,
-    planning ? 'Goal-planning mode is active.' : '',
+    profileFacts.length ? `Relevant user profile context:\n${profileFacts.map((f) => `- ${f}`).join('\n')}` : '',
+    personCity ? `User's city: ${personCity}` : '',
+    journalLines ? `Relevant recent notes:\n${journalLines}` : '',
+    `Selected app language: ${language === 'es' ? 'Spanish' : 'English'}`,
+    planning ? 'Current app mode: goal planning.' : '',
   ].filter(Boolean).join('\n\n');
   const genMessages = [
     { role: 'system', content: GLM_SYSTEM_PROMPT },
-    { role: 'system', content: [responseContext, toolResultsContext].filter(Boolean).join('\n\n') },
+    { role: 'system', content: [responseContext, packet].filter(Boolean).join('\n\n') },
     ...generationInput,
   ];
   let reply = '';

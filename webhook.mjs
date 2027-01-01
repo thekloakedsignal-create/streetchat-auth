@@ -33,10 +33,46 @@ const MAX_CHAT_BODY_BYTES = 8 * 1024 * 1024; // 8 MB — chat carries compressed
 const SIGNATURE_TOLERANCE_SECONDS = 300; // per TextBee docs
 const SESSION_COOKIE = 'streetchat_session';
 
+// Anonymous chat rate limit: the endpoint needs no account, so it is capped
+// per IP to keep a stranger from burning the model budget. In-memory only;
+// a restart clears it. 10 messages per IP per 60 seconds.
+const ANON_CHAT_MAX_PER_MINUTE = 10;
+const ANON_CHAT_WINDOW_MS = 60 * 1000;
+const anonChatHits = new Map(); // ip -> [timestamps]
+function anonChatAllowed(ip) {
+  const now = Date.now();
+  const hits = (anonChatHits.get(ip) ?? []).filter((t) => now - t < ANON_CHAT_WINDOW_MS);
+  if (hits.length >= ANON_CHAT_MAX_PER_MINUTE) {
+    anonChatHits.set(ip, hits);
+    return false;
+  }
+  hits.push(now);
+  anonChatHits.set(ip, hits);
+  return true;
+}
+const PEER_ADVICE_MAX_PER_HOUR = 10;
+const PEER_ADVICE_WINDOW_MS = 60 * 60 * 1000;
+const peerAdviceHits = new Map();
+function peerAdviceAllowed(ip) {
+  const now = Date.now();
+  const hits = (peerAdviceHits.get(ip) ?? []).filter((t) => now - t < PEER_ADVICE_WINDOW_MS);
+  if (hits.length >= PEER_ADVICE_MAX_PER_HOUR) {
+    peerAdviceHits.set(ip, hits);
+    return false;
+  }
+  hits.push(now);
+  peerAdviceHits.set(ip, hits);
+  return true;
+}
 // Only Rose moderates peer advice. The server is the authority — the
 // page never decides who is Rose.
 function isRoseAdmin(user) {
   return Boolean(user && typeof user.username === 'string' && user.username.trim().toLowerCase() === 'rose loops');
+}
+// Render terminates TLS and forwards the client IP in X-Forwarded-For.
+function clientIp(req) {
+  const forwarded = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim();
+  return forwarded || req.socket?.remoteAddress || 'unknown';
 }
 
 /**
@@ -563,8 +599,12 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
       // No account, no login. The model still answers from the RAG (the
       // same chat() with userId null — no personal journal, no personal
       // data). Nothing is journaled and nothing is saved: there is no
-      // account to save it to.
+      // account to save it to. Rate-limited per IP (see anonChatAllowed).
       if (req.method === 'POST' && url.pathname === '/api/chat-anon') {
+        if (!anonChatAllowed(clientIp(req))) {
+          sendJson(res, 429, { error: 'Too many messages — please wait a minute and try again.' });
+          return;
+        }
         const parsed = await readJsonBody(req, MAX_CHAT_BODY_BYTES);
         if (parsed.error) {
           sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });
@@ -594,9 +634,13 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
 
       // --- Peer advice: POST /api/peer-advice {kind, text} ---
       // Anonymous, no login required, no identity stored — the person's
-      // name and account are never attached to the row. Stored as 'pending'
-      // until Rose approves it.
+      // name and account are never attached to the row. Rate-limited per
+      // IP. Stored as 'pending' until Rose approves it.
       if (req.method === 'POST' && url.pathname === '/api/peer-advice') {
+        if (!peerAdviceAllowed(clientIp(req))) {
+          sendJson(res, 429, { error: 'Too many notes — please wait a while and try again.' });
+          return;
+        }
         const parsed = await readJsonBody(req);
         if (parsed.error) {
           sendJson(res, parsed.error === 'body too large' ? 413 : 400, { error: parsed.error });

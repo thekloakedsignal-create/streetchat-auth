@@ -83,8 +83,8 @@ export async function runAgentTurn({ userId = null, message, history = [], attac
   // Note: gender is NOT in the profile. The app never asks for
   // it and never stores it. If a resource is split by gender,
   // the model has to ask the person.
-  const state = { ragChunks: [], topSimilarity: 0, sufficient: false, liveResults: [], saved: [], toolResults: [] };
-  const record = (name, result) => { state.toolResults.push(`${name}: ${result}`); return result; };
+  const state = { ragChunks: [], topSimilarity: 0, sufficient: false, liveResults: [], saved: [], toolResults: [], toolCalls: [], databaseSearches: 0 };
+  const record = (name, result) => { state.toolCalls.push(name); state.toolResults.push(`${name}: ${result}`); return result; };
 
   const tools = [
     tool({
@@ -92,6 +92,7 @@ export async function runAgentTurn({ userId = null, message, history = [], attac
       description: 'Search the StreetChat services database when the person is asking for a concrete resource or needs specific local service information that the database can answer: for example, where to get shelter, food, hygiene, healthcare, housing help, a local program, a service's address or phone number, eligibility, or how to access a named service. Decide from the current request and relevant conversation context whether database information is actually needed. Do not search merely because the person mentions homelessness, housing, a service, or a past experience. Do not search for plain conversation, emotional support, joking, venting, brainstorming, general explanations that do not need local service facts, or questions about the app itself. When you do search, use only profile facts that materially affect which resource fits; leave unrelated facts out.',
       inputSchema: z.object({ query: z.string().describe('Natural-language search query in plain words, not the whole message, with the city when it narrows the search, for example "free meals Anaheim"') }),
       execute: async ({ query }) => {
+        state.databaseSearches += 1;
         // The model writes the query from the person's message plus
         // their profile facts, so it puts in the facts that matter
         // for this resource: pet for a shelter, city for a meal.
@@ -234,8 +235,9 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     { role: 'user', content: String(message) },
   ];
 
+  const workflowModel = envObj.ORCHESTRATOR_MODEL || AGENT_MODEL;
   const result = callModel(openRouter, {
-    model: envObj.ORCHESTRATOR_MODEL || AGENT_MODEL,
+    model: workflowModel,
     instructions: workflowInstructions,
     input,
     tools,
@@ -243,6 +245,14 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     stopWhen: stepCountIs(10),
   });
   await result.getText();
+  console.log(JSON.stringify({
+    event: 'workflow_complete',
+    model: workflowModel,
+    toolCalls: state.toolCalls,
+    databaseSearches: state.databaseSearches,
+    matchedChunks: state.ragChunks.length,
+    topSimilarity: state.topSimilarity,
+  }));
   const packet = state.toolResults.length
     ? `Workflow results:\n${state.toolResults.join('\n\n')}`
     : 'No tools were called. If the person is asking for a specific local resource, service contact, address, phone number, eligibility rule, or service availability, do not invent or supply details from memory. Say that no grounded search results are available. Otherwise, respond normally to the actual message.';
@@ -313,7 +323,8 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     sufficient: state.sufficient,
     topSimilarity: state.topSimilarity,
     saved: state.saved,
-    searched: state.ragChunks.length > 0,
+    searched: state.databaseSearches > 0,
+    databaseSearches: state.databaseSearches,
     live: state.liveResults,
     profileFacts,
   };

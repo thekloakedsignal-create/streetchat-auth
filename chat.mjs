@@ -176,7 +176,7 @@ function answeredQuestions(history) {
   return { request: String(req.content ?? ''), historyBefore: history.slice(0, -2) };
 }
 
-async function gatherContext({ message, topK, category, userId, envObj, history = [], forceSkipRetrieval = false, language = 'en', planning = false }) {
+async function gatherContext({ message, topK, category, userId, user = null, envObj, history = [], forceSkipRetrieval = false, language = 'en', planning = false }) {
   if (forceSkipRetrieval) {
     const journals = await safeJournalContext({ userId, queryText: message, envObj });
     return { gate: { retrieve: false, reason: 'attachment-only' }, rag: null, journals, decision: null, profileFacts: [] };
@@ -189,7 +189,7 @@ async function gatherContext({ message, topK, category, userId, envObj, history 
   // main model's prompt instead (knownJournals, returned below). A
   // profile failure just means no known facts, never a failed turn.
   const knownJournals = await safeJournalContext({ userId, queryText: message, envObj });
-  const profileFacts = await getProfileFacts({ userId, env: envObj });
+  const profileFacts = await getProfileFacts({ userId, env: envObj, user });
   // Orchestrator first. On any failure, the turn goes on without it.
   let decision = null;
   // Step 1-4: if this message answers the decider's questions, hand
@@ -403,7 +403,7 @@ function publicSources(chunks) {
  *   retrieval (plain conversation); gate carries the reason + scores;
  *   live carries the Tavily/re-fetch summary when retrieval ran.
  */
-export async function chat({ userId = null, message, history = [], topK = 8, category = null, env = null, attachments = [], language = 'en', planning = false } = {}) {
+export async function chat({ userId = null, user: suppliedUser = null, message, history = [], topK = 8, category = null, env = null, attachments = [], language = 'en', planning = false } = {}) {
   const atts = (Array.isArray(attachments) ? attachments : []).filter(
     (a) => a && (
       (a.kind === 'image' && typeof a.dataUrl === 'string' && a.dataUrl.startsWith('data:image/')) ||
@@ -418,8 +418,8 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
 
   const envObj = getEnv(env);
   const lang = language === 'es' ? 'es' : 'en';
-  let user = null;
-  if (userId) {
+  let user = suppliedUser;
+  if (userId && !user) {
     const sql = neon(envObj.DATABASE_URL);
     user = await getUserById(sql, userId);
   }
@@ -431,6 +431,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
     topK,
     category,
     userId,
+    user,
     envObj,
     history,
     language: lang,

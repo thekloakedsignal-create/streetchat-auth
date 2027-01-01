@@ -39,7 +39,7 @@
 // A streaming variant (chatStream) yields reply chunks as they arrive.
 import { loadEnv } from './env.mjs';
 import { retrieveRagWithLive, tavilySearch } from './live.mjs';
-import { runAgentTurn } from './agent.mjs';
+import { GLM_SYSTEM_PROMPT } from './agent.mjs';
 import { decide, getProfileFacts, runSaves, tabInstruction, appMenuInstruction } from './orchestrator.mjs';
 import { buildChatPrompt } from './prompt.mjs';
 import { getJournalContext } from './journals.mjs';
@@ -424,44 +424,127 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
     user = await getUserById(sql, userId);
   }
 
-  // Every turn uses the same workflow. Images and extracted documents
-  // are inputs to the generation model, not a separate chat architecture.
-  const agent = await runAgentTurn({
-    userId,
+  // The existing decision workflow runs first. The server performs its
+  // retrieval and save actions, then hands the completed prompt to GLM.
+  const { gate, rag, journals, decision, profileFacts } = await gatherContext({
     message: effectiveMessage,
+    topK,
+    category,
+    userId,
+    envObj,
     history,
-    attachments: atts,
-    env: envObj,
     language: lang,
     planning,
-    topK,
   });
-  const reply = cleanReply(agent.reply);
+
+  let saved = [];
+  if (decision) {
+    const sql = envObj.DATABASE_URL ? neon(envObj.DATABASE_URL) : null;
+    const result = await runSaves({ sql, userId, decision, env: envObj });
+    saved = result.saved ?? [];
+  }
+
+  const orchestratorNote = [
+    decision ? tabInstruction(decision) : null,
+    decision ? appMenuInstruction(decision) : null,
+    decision?.inform ?? null,
+  ].filter(Boolean).join(' ') || null;
+
+  if (decision?.needs_info && Array.isArray(decision.questions) && decision.questions.length) {
+    const reply = decision.questions.map((question, index) => `${index + 1}. ${question}`).join('\\n');
+    return {
+      reply,
+      sources: [],
+      journalUsed: { personal: journals.personal.length, general: journals.general.length },
+      sufficient: false,
+      confidence: 'none',
+      topSimilarity: 0,
+      hotlinesMatched: [],
+      retrieved: false,
+      usedFallback: false,
+      orchestrator: { needsSearch: false, searchQuery: null, needsWeb: false, tab: decision.tab, saved },
+      gate: { reason: 'needs-info', needSim: null, chatSim: null, margin: null, keywordBoost: 0 },
+      live: null,
+      retries: 0,
+      thinkingOnly: false,
+      user: user ? { id: user.id, username: user.username, displayName: user.display_name } : null,
+    };
+  }
+
+  const messages = promptFor({
+    journals,
+    rag,
+    history,
+    message: effectiveMessage,
+    gate,
+    attachments: atts,
+    orchestratorNote,
+    language: lang,
+    profileFacts,
+    systemPrompt: GLM_SYSTEM_PROMPT,
+  });
+
+  // GLM generation runs once, after the decision model and server-side work.
+  const genModel = envObj.GENERATION_MODEL;
+  if (!genModel || !genModel.startsWith('accounts/')) {
+    throw new Error('GENERATION_MODEL must be the account-qualified Fireworks GLM model ID.');
+  }
+  const genKey = envObj.FIREWORKS_API_KEY;
+  if (!genKey) throw new Error('Missing env var FIREWORKS_API_KEY.');
+  const openAIMessages = messages.map((msg) => {
+    const type = typeof msg?.getType === 'function' ? msg.getType()
+      : typeof msg?._getType === 'function' ? msg._getType()
+      : msg?.role;
+    const role = type === 'system' ? 'system'
+      : type === 'ai' || type === 'assistant' ? 'assistant'
+      : 'user';
+    let content = msg?.content;
+    if (typeof content !== 'string' && !Array.isArray(content)) content = String(content ?? '');
+    return { role, content };
+  });
+  const res = await fetch('https://api.fireworks.ai/inference/v1/chat/completions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${genKey}`, 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(60000),
+    body: JSON.stringify({
+      model: genModel,
+      messages: openAIMessages,
+      service_tier: 'priority',
+      reasoning_effort: 'low',
+    }),
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(`generation failed: ${res.status} ${detail}`.slice(0, 300));
+  }
+  const data = await res.json();
+  const reply = cleanReply(data.choices?.[0]?.message?.content ?? '');
+  if (!reply) throw new Error('generation model returned no text.');
+
   return {
     reply,
-    sources: publicSources(agent.sources ?? []),
-    journalUsed: agent.journalUsed,
-    sufficient: agent.sufficient,
-    confidence: agent.sufficient ? 'high' : 'none',
-    topSimilarity: agent.topSimilarity,
-    hotlinesMatched: [],
-    retrieved: agent.searched,
+    sources: publicSources(rag?.chunks ?? []),
+    journalUsed: { personal: journals.personal.length, general: journals.general.length },
+    sufficient: rag?.sufficient ?? false,
+    confidence: rag?.confidence ?? 'none',
+    topSimilarity: rag?.topSimilarity ?? 0,
+    hotlinesMatched: rag?.hotlinesMatched ?? [],
+    retrieved: Boolean(gate.retrieve && rag),
     usedFallback: false,
     orchestrator: {
-      needsSearch: agent.searched,
-      searchQuery: null,
-      needsWeb: (agent.live ?? []).length > 0,
-      tab: null,
-      saved: agent.saved,
+      needsSearch: Boolean(decision?.needs_search),
+      searchQuery: decision?.search_query ?? null,
+      needsWeb: Boolean(rag?.live?.searched),
+      tab: decision?.tab ?? null,
+      saved,
     },
-    gate: { reason: 'agent', needSim: null, chatSim: null, margin: null, keywordBoost: 0 },
-    live: (agent.live ?? []).length ? { source: 'tavily', searched: true, results: agent.live.length, note: null } : null,
+    gate: { reason: gate.reason, needSim: null, chatSim: null, margin: null, keywordBoost: 0 },
+    live: rag?.live ?? null,
     retries: 0,
-    thinkingOnly: false,
+    thinkingOnly: isThinkingOnly(reply),
     user: user ? { id: user.id, username: user.username, displayName: user.display_name } : null,
   };
 }
-
 /**
  * Streaming variant. Yields reply text chunks as they arrive from the model.
  * Same retrieval + prompt as chat(); the returned value is an async generator.

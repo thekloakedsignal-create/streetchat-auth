@@ -34,36 +34,45 @@
 // and is untouched by this file. This file never talks to the person.
 import { neon } from '@neondatabase/serverless';
 import { loadEnv } from './env.mjs';
-import { invokeWithRetries, createOpenRouterModel } from './model.mjs';
+// Decision routing is direct to Gemini; response generation is handled separately by the user's Fireworks fine-tune.
 import { writeJournalEntry, containsPersonalData } from './journals.mjs';
 import { addContact, addAppointment, addGoal, addProgress } from './menu.mjs';
 
-export const ORCHESTRATOR_MODEL = 'openrouter/free';
+export const ORCHESTRATOR_MODEL = 'gemini-3-flash-preview';
 
-export function getOrchestratorModel(envOverrides, opts = {}) {
+export function getOrchestratorModel(envOverrides) {
   const env = { ...loadEnv(), ...(envOverrides ?? {}) };
-  const apiKey = env.OPENROUTER_API_KEY;
+  const apiKey = env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error('Missing env var OPENROUTER_API_KEY — set it in .env.local. No orchestrator call can be made without it.');
+    throw new Error('Missing env var GEMINI_API_KEY — set it in the deployment environment. No decision-model call can be made without it.');
   }
-  return createOpenRouterModel({
-    apiKey,
-    model: env.ORCHESTRATOR_MODEL || ORCHESTRATOR_MODEL,
-    temperature: 0,
-    // The decider is a JSON task, not a reasoning task: no reasoning
-    // parameter, so the model answers the JSON straight away instead of
-    // thinking first. And the call asks for JSON in the API itself
-    // (response_format), so the model returns a JSON object every time —
-    // the prompt alone was never enough to guarantee it.
-    reasoning: null,
-    responseFormat: { type: 'json_object' },
-    // Ernie reasons at length before it writes the JSON answer (538+
-    // reasoning tokens observed for one short message), so the cap has
-    // to leave room for the thinking AND the answer. 700 starved it:
-    // the reply came back cut off with no content at all. 8000 gives it
-    // as much as it needs; the model is free, so tokens cost nothing.
-    maxTokens: opts.maxTokens ?? 8000,
-  });
+  return { apiKey, model: env.ORCHESTRATOR_MODEL || ORCHESTRATOR_MODEL };
+}
+
+async function callOrchestrator(modelConfig, messages) {
+  const system = messages.find((m) => m.role === 'system')?.content ?? '';
+  const user = messages.filter((m) => m.role !== 'system').map((m) => m.content).join('\\n\\n');
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelConfig.model)}:generateContent?key=${encodeURIComponent(modelConfig.apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: AbortSignal.timeout(60000),
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: 'user', parts: [{ text: user }] }],
+        generationConfig: { temperature: 0, responseMimeType: 'application/json', maxOutputTokens: 4096 },
+      }),
+    },
+  );
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 500);
+    throw new Error(`Gemini decision request failed (${response.status}): ${detail}`);
+  }
+  const data = await response.json();
+  const candidate = (data.candidates?.[0]?.content?.parts ?? []).map((part) => part.text ?? '').join('');
+  if (!candidate.trim()) throw new Error('Gemini decision model returned no JSON content.');
+  return candidate;
 }
 
 // Today's date in the person's timezone (Pacific), so the decider can
@@ -247,7 +256,7 @@ export async function getProfileFacts({ userId = null, env = null, user = null }
 }
 
 /**
- * Ask Ernie to decide what to do with one message.
+ * Ask Gemini to decide what to do with one message.
  * @returns {Promise<object>} the decision, with every key present.
  * @throws when the orchestrator model cannot be reached (the caller falls back to the gate).
  */
@@ -283,11 +292,7 @@ export async function decide({ message, history = [], facts = [], env = null, mo
   let text = null;
   for (let attempt = 0; attempt < 2 && text === null; attempt++) {
     try {
-      const res = await invokeWithRetries(llm, messages, { maxAttempts: 2 });
-      const c = res.content;
-      const candidate = typeof c === 'string'
-        ? c
-        : Array.isArray(c) ? c.map((p) => (typeof p === 'string' ? p : p.text ?? '')).join('') : String(c ?? '');
+      const candidate = await callOrchestrator(llm, messages);
       if (extractDecisionJson(candidate) !== null) text = candidate;
     } catch {
       // Call failed or timed out: try once more.

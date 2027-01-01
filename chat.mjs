@@ -39,7 +39,7 @@
 // A streaming variant (chatStream) yields reply chunks as they arrive.
 import { loadEnv } from './env.mjs';
 import { retrieveRagWithLive, tavilySearch } from './live.mjs';
-import { runAgentTurn } from './agent.mjs';
+
 import { decide, getProfileFacts, runSaves, tabInstruction, appMenuInstruction } from './orchestrator.mjs';
 import { buildChatPrompt } from './prompt.mjs';
 import { getJournalContext } from './journals.mjs';
@@ -424,40 +424,92 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
     user = await getUserById(sql, userId);
   }
 
-  // Every turn uses the same workflow. Images and extracted documents
-  // are inputs to the generation model, not a separate chat architecture.
-  const agent = await runAgentTurn({
-    userId,
+  // One decision-model request. The server then performs the selected
+  // retrieval and saves before making the single generation-model request.
+  const { gate, rag, journals, decision, profileFacts } = await gatherContext({
     message: effectiveMessage,
+    topK,
+    category,
+    userId,
+    envObj,
     history,
-    attachments: atts,
-    env: envObj,
     language: lang,
     planning,
-    topK,
   });
-  const reply = cleanReply(agent.reply);
+
+  let saved = [];
+  if (decision) {
+    const sql = envObj.DATABASE_URL ? neon(envObj.DATABASE_URL) : null;
+    const result = await runSaves({ sql, userId, decision, env: envObj });
+    saved = result.saved ?? [];
+  }
+
+  const orchestratorNote = [
+    decision ? tabInstruction(decision) : null,
+    decision ? appMenuInstruction(decision) : null,
+    decision?.inform ?? null,
+  ].filter(Boolean).join(' ') || null;
+
+  if (decision?.needs_info && Array.isArray(decision.questions) && decision.questions.length) {
+    const reply = decision.questions.map((question, index) => `${index + 1}. ${question}`).join('\n');
+    return {
+      reply,
+      sources: [],
+      journalUsed: { personal: journals.personal.length, general: journals.general.length },
+      sufficient: false,
+      confidence: 'none',
+      topSimilarity: 0,
+      hotlinesMatched: [],
+      retrieved: false,
+      usedFallback: false,
+      orchestrator: { needsSearch: false, searchQuery: null, needsWeb: false, tab: decision.tab, saved },
+      gate: { reason: 'needs-info', needSim: null, chatSim: null, margin: null, keywordBoost: 0 },
+      live: null,
+      retries: 0,
+      thinkingOnly: false,
+      user: user ? { id: user.id, username: user.username, displayName: user.display_name } : null,
+    };
+  }
+
+  const messages = promptFor({
+    journals,
+    rag,
+    history,
+    message: effectiveMessage,
+    gate,
+    attachments: atts,
+    orchestratorNote,
+    language: lang,
+    profileFacts,
+  });
+
+  // Exactly one generation-model request after the decision and server-side work.
+  const model = getPrimaryModel(envObj);
+  const res = await invokeWithRetries(model, messages, { maxAttempts: 1 });
+  const reply = replyText(res);
+  if (!reply) throw new Error('generation model returned no text.');
+
   return {
     reply,
-    sources: publicSources(agent.sources ?? []),
-    journalUsed: agent.journalUsed,
-    sufficient: agent.sufficient,
-    confidence: agent.sufficient ? 'high' : 'none',
-    topSimilarity: agent.topSimilarity,
-    hotlinesMatched: [],
-    retrieved: agent.searched,
+    sources: publicSources(rag?.chunks ?? []),
+    journalUsed: { personal: journals.personal.length, general: journals.general.length },
+    sufficient: rag?.sufficient ?? false,
+    confidence: rag?.confidence ?? 'none',
+    topSimilarity: rag?.topSimilarity ?? 0,
+    hotlinesMatched: rag?.hotlinesMatched ?? [],
+    retrieved: Boolean(gate.retrieve && rag),
     usedFallback: false,
     orchestrator: {
-      needsSearch: agent.searched,
-      searchQuery: null,
-      needsWeb: (agent.live ?? []).length > 0,
-      tab: null,
-      saved: agent.saved,
+      needsSearch: Boolean(decision?.needs_search),
+      searchQuery: decision?.search_query ?? null,
+      needsWeb: Boolean(rag?.live?.searched),
+      tab: decision?.tab ?? null,
+      saved,
     },
-    gate: { reason: 'agent', needSim: null, chatSim: null, margin: null, keywordBoost: 0 },
-    live: (agent.live ?? []).length ? { source: 'tavily', searched: true, results: agent.live.length, note: null } : null,
+    gate: { reason: gate.reason, needSim: null, chatSim: null, margin: null, keywordBoost: 0 },
+    live: rag?.live ?? null,
     retries: 0,
-    thinkingOnly: false,
+    thinkingOnly: isThinkingOnly(reply),
     user: user ? { id: user.id, username: user.username, displayName: user.display_name } : null,
   };
 }

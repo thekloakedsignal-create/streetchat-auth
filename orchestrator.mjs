@@ -34,7 +34,7 @@
 // and is untouched by this file. This file never talks to the person.
 import { neon } from '@neondatabase/serverless';
 import { loadEnv } from './env.mjs';
-import { createOpenRouterModel } from './model.mjs';
+import { invokeWithRetries, createOpenRouterModel } from './model.mjs';
 import { writeJournalEntry, containsPersonalData } from './journals.mjs';
 import { addContact, addAppointment, addGoal, addProgress } from './menu.mjs';
 
@@ -273,13 +273,23 @@ export async function decide({ message, history = [], facts = [], env = null, mo
     { role: 'system', content: todayLine() + '\n\n' + ORCHESTRATOR_SYSTEM_PROMPT + (planning ? '\n\n' + GOAL_PLANNING_PROMPT : '') },
     { role: 'user', content: userContent },
   ];
-  // Exactly one decision-model request. A failed request is handled by
-  // gatherContext's existing fallback; it must not trigger hidden retries.
-  const res = await llm.invoke(messages);
-  const c = res.content;
-  const text = typeof c === 'string'
-    ? c
-    : Array.isArray(c) ? c.map((p) => (typeof p === 'string' ? p : p.text ?? '')).join('') : String(c ?? '');
+  // The decider runs every time. If the call fails, times out, or the
+  // model does not return usable JSON, it is asked once more. If it
+  // still cannot decide, parseOrchestratorJson returns the empty
+  // decision (no search).
+  let text = null;
+  for (let attempt = 0; attempt < 2 && text === null; attempt++) {
+    try {
+      const res = await invokeWithRetries(llm, messages, { maxAttempts: 2 });
+      const c = res.content;
+      const candidate = typeof c === 'string'
+        ? c
+        : Array.isArray(c) ? c.map((p) => (typeof p === 'string' ? p : p.text ?? '')).join('') : String(c ?? '');
+      if (extractDecisionJson(candidate) !== null) text = candidate;
+    } catch {
+      // Call failed or timed out: try once more.
+    }
+  }
   return parseOrchestratorJson(text, message);
 }
 

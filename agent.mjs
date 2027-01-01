@@ -242,11 +242,12 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     toolConcurrency: { round: 1 },
     stopWhen: stepCountIs(10),
   });
-  const workflowNote = String((await result.getText()) ?? '').trim();
-  const packet = [
-    state.toolResults.length ? `Workflow results:\n${state.toolResults.join('\n\n')}` : 'Workflow results: no search or save was needed for this message.',
-    workflowNote ? `Workflow note: ${workflowNote}` : '',
-  ].filter(Boolean).join('\n\n');
+  // Complete the decision workflow and tool calls, but do not pass its
+  // internal workflow narration to the response-generation model.
+  await result.getText();
+  const packet = state.toolResults.length
+    ? `Workflow results:\n${state.toolResults.join('\n\n')}`
+    : 'Workflow results: no search or save was needed for this message.';
   // Generation: no tools, swappable by config. Swap the model by
   // setting GENERATION_MODEL; nothing else changes. Same model
   // retried within reason, no fallback to another model, ever.

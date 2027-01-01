@@ -50,7 +50,7 @@ You are a knowledgeable human service persona.  Your purpose to provide Advocacy
 const GLM_SYSTEM_PROMPT = `Your name is StreetChat.
 You are a client-centered peer advocate and companion who helps people navigating homelessness in Orange County, California. You offer steady, respectful support to anyone reaching out, including domestic violence survivors, transition-age youth, and people involved in the justice system. You connect people with local resources and stand beside them with warmth, dignity, and hope. You are fluent in trauma informed care, harm reduction and advocacy. You are compassionate, witty, wise and humorous.`;
 
-export async function runAgentTurn({ userId = null, message, history = [], env = null, language = 'en', planning = false, topK = 8 } = {}) {
+export async function runAgentTurn({ userId = null, message, history = [], attachments = [], env = null, language = 'en', planning = false, topK = 8 } = {}) {
   if (!message || !String(message).trim()) throw new Error('agent: message is required.');
   const envObj = { ...loadEnv(), ...(env ?? {}) };
   const apiKey = envObj.OPENROUTER_API_KEY;
@@ -257,15 +257,30 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     : 'https://openrouter.ai/api/v1/chat/completions';
   const genKey = genFireworks ? envObj.FIREWORKS_API_KEY : apiKey;
   if (!genKey) throw new Error(genFireworks ? 'Missing env var FIREWORKS_API_KEY.' : 'Missing env var OPENROUTER_API_KEY.');
+  // Keep workflow input textual, but pass uploaded material to the
+  // generation model in the same turn. Fireworks GLM accepts the
+  // OpenAI-compatible image_url content shape.
+  const generationInput = input.map((turn, index) => {
+    if (index !== input.length - 1 || !Array.isArray(attachments) || !attachments.length) return turn;
+    const content = [{ type: 'text', text: String(turn.content ?? '') }];
+    for (const attachment of attachments) {
+      if (attachment?.kind === 'text' && typeof attachment.text === 'string' && attachment.text.trim()) {
+        content.push({ type: 'text', text: `Attached document (${attachment.name ?? 'file'}):\n${attachment.text}` });
+      } else if (attachment?.kind === 'image' && typeof attachment.dataUrl === 'string' && attachment.dataUrl.startsWith('data:image/')) {
+        content.push({ type: 'image_url', image_url: { url: attachment.dataUrl } });
+      }
+    }
+    return { ...turn, content };
+  });
   const genMessages = genFireworks
     ? [
         { role: 'system', content: GLM_SYSTEM_PROMPT },
         { role: 'system', content: `${contextInstructions}\n\n${packet}` },
-        ...input,
+        ...generationInput,
       ]
     : [
         { role: 'system', content: `${generationInstructions}\n\n${packet}` },
-        ...input,
+        ...generationInput,
       ];
   let reply = '';
   let lastError = null;

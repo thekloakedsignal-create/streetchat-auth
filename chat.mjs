@@ -186,14 +186,9 @@ async function gatherContext({ message, topK, category, userId, user = null, env
     const journals = await safeJournalContext({ userId, queryText: message, envObj });
     return { gate: { retrieve: false, reason: 'attachment-only' }, rag: null, journals, decision: null, profileFacts: [] };
   }
-  // Known facts first: the person's PROFILE (city, age, pets, name) —
-  // the decider writes its search query from the prompt and the profile,
-  // and the profile also feeds the main model's reply, so the model
-  // knows who it is talking to. Journal notes are NOT decider facts:
-  // they are for conversation and relational maintenance, and feed the
-  // main model's prompt instead (knownJournals, returned below). A
-  // profile failure just means no known facts, never a failed turn.
-  const knownJournals = await safeJournalContext({ userId, queryText: message, envObj });
+  // Profile facts are already on the authenticated user object from the
+  // route boundary. Build them in memory, then call the decision model
+  // before journal retrieval, embeddings, or other context work.
   const profileFacts = await getProfileFacts({ userId, env: envObj, user });
   // Orchestrator first. On any failure, the turn goes on without it.
   let decision = null;
@@ -231,7 +226,7 @@ async function gatherContext({ message, topK, category, userId, user = null, env
     return {
       gate: { retrieve: false, reason: 'needs-info', semantic: null, keyword: { matched: false, signals: [] }, queryEmbedding: null },
       rag: null,
-      journals: knownJournals,
+      journals: EMPTY_JOURNALS,
       decision,
       profileFacts,
     };
@@ -245,8 +240,9 @@ async function gatherContext({ message, topK, category, userId, user = null, env
   };
   if (!decision.needs_search) {
     // No search needed means no search — the database stays shut.
-    // The journal still feeds the reply: it is conversation, not retrieval.
-    return { gate, rag: null, journals: knownJournals, decision, profileFacts };
+    // Load journal context only after the decision is complete.
+    const journals = await safeJournalContext({ userId, queryText: message, envObj });
+    return { gate, rag: null, journals, decision, profileFacts };
   }
   // The orchestrator's search_query is exactly what the embedding
   // model pulls — not the whole message. The web leg runs only when

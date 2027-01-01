@@ -273,16 +273,14 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     }
     return { ...turn, content };
   });
-  const genMessages = genFireworks
-    ? [
-        { role: 'system', content: GLM_SYSTEM_PROMPT },
-        { role: 'system', content: `${contextInstructions}\n\n${packet}` },
-        ...generationInput,
-      ]
-    : [
-        { role: 'system', content: `${generationInstructions}\n\n${packet}` },
-        ...generationInput,
-      ];
+  // GLM receives only its own system prompt, actual tool results,
+  // and the conversation. Decision rules and profile instructions stay
+  // with the workflow model and are not forwarded to GLM.
+  const genMessages = [
+    { role: 'system', content: GLM_SYSTEM_PROMPT },
+    { role: 'system', content: packet },
+    ...generationInput,
+  ];
   let reply = '';
   let lastError = null;
   for (let attempt = 0; attempt < 3 && !reply; attempt++) {

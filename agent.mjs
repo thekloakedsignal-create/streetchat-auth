@@ -242,12 +242,10 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     toolConcurrency: { round: 1 },
     stopWhen: stepCountIs(10),
   });
-  // Complete the decision workflow and tool calls, but do not pass its
-  // internal workflow narration to the response-generation model.
   await result.getText();
-  const packet = state.toolResults.length
-    ? `Workflow results:\n${state.toolResults.join('\n\n')}`
-    : 'Workflow results: no search or save was needed for this message.';
+  const toolResultsContext = state.toolResults.length
+    ? `Tool results:\n${state.toolResults.join('\n\n')}`
+    : 'No tool calls were needed for this message.';
   // Generation: no tools, swappable by config. Swap the model by
   // setting GENERATION_MODEL; nothing else changes. Same model
   // retried within reason, no fallback to another model, ever.
@@ -273,19 +271,17 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     }
     return { ...turn, content };
   });
-  // Pass GLM concise response context, not the decision workflow's
-  // search/tool instructions or the full operational rule set.
   const responseContext = [
     `Date: ${today}`,
-    profileFacts.length ? `Relevant user profile context:\n${profileFacts.map((f) => `- ${f}`).join('\n')}` : '',
-    personCity ? `User's city: ${personCity}` : '',
-    journalLines ? `Relevant recent notes:\n${journalLines}` : '',
-    `Selected app language: ${language === 'es' ? 'Spanish' : 'English'}`,
-    planning ? 'Current app mode: goal planning.' : '',
+    profileFacts.length ? `User profile:\n${profileFacts.map((f) => `- ${f}`).join('\n')}` : '',
+    personCity ? `User city: ${personCity}` : '',
+    journalLines ? `Recent notes:\n${journalLines}` : '',
+    `Selected language: ${language === 'es' ? 'Spanish' : 'English'}`,
+    planning ? 'Goal-planning mode is active.' : '',
   ].filter(Boolean).join('\n\n');
   const genMessages = [
     { role: 'system', content: GLM_SYSTEM_PROMPT },
-    { role: 'system', content: [responseContext, packet].filter(Boolean).join('\n\n') },
+    { role: 'system', content: [responseContext, toolResultsContext].filter(Boolean).join('\n\n') },
     ...generationInput,
   ];
   let reply = '';

@@ -240,7 +240,7 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     input,
     tools,
     toolConcurrency: { round: 1 },
-    stopWhen: stepCountIs(10),
+    stopWhen: stepCountIs(1),
   });
   await result.getText();
   const packet = state.toolResults.length
@@ -284,27 +284,23 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     { role: 'system', content: [responseContext, packet].filter(Boolean).join('\n\n') },
     ...generationInput,
   ];
-  let reply = '';
-  let lastError = null;
-  for (let attempt = 0; attempt < 3 && !reply; attempt++) {
-    try {
-      console.log(JSON.stringify({ event: 'generation_model', model: genModel, attempt }));
-      const res = await fetch(genUrl, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${genKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: genModel,
-          messages: genMessages,
-          ...(genFireworks ? { service_tier: 'priority', reasoning_effort: 'low' } : {}),
-        }),
-      });
-      if (!res.ok) { lastError = new Error(`generation failed: ${res.status} ${await res.text().catch(() => '')}`.slice(0, 300)); continue; }
-      const data = await res.json();
-      reply = String(data.choices?.[0]?.message?.content ?? '').trim();
-      if (!reply) lastError = new Error('generation returned no text');
-    } catch (e) { lastError = e; }
+  console.log(JSON.stringify({ event: 'generation_model', model: genModel }));
+  const res = await fetch(genUrl, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${genKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: genModel,
+      messages: genMessages,
+      ...(genFireworks ? { service_tier: 'priority', reasoning_effort: 'low' } : {}),
+    }),
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(`generation failed: ${res.status} ${detail}`.slice(0, 300));
   }
-  if (!reply) throw lastError ?? new Error('generation returned no text');
+  const data = await res.json();
+  const reply = String(data.choices?.[0]?.message?.content ?? '').trim();
+  if (!reply) throw new Error('generation returned no text');
   return {
     reply,
     sources: state.ragChunks,

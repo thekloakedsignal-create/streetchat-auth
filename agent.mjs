@@ -12,7 +12,6 @@ import { z } from 'zod';
 import { neon } from '@neondatabase/serverless';
 import { loadEnv } from './env.mjs';
 import { retrieveRagWithLive, tavilySearch } from './live.mjs';
-import { getProfileFacts } from './orchestrator.mjs';
 import { writeJournalEntry, containsPersonalData } from './journals.mjs';
 import { addContact, listContacts, addAppointment, listAppointments, addGoal, listGoals, addProgress, listStars, addStar } from './menu.mjs';
 import { listUserFiles, getUserFileDb } from './storage.mjs';
@@ -33,9 +32,17 @@ export async function runAgentTurn({ userId = null, user = null, message, histor
   const openRouter = new OpenRouter({ apiKey });
   const sql = envObj.DATABASE_URL ? neon(envObj.DATABASE_URL) : null;
 
-  // Profile loaded once by the route and passed in. getProfileFacts
-  // only queries when no user object was passed (SMS path).
-  const profileFacts = await getProfileFacts({ userId, env: envObj, user });
+  // Profile loaded once by the route and passed in. Fact lines are
+  // formatted straight from that object. No profile query here.
+  const profileFacts = [];
+  if (user) {
+    const name = user.nickname || user.display_name || user.username;
+    if (name) profileFacts.push(`name is ${name}`);
+    if (user.age) profileFacts.push(`age ${user.age}`);
+    if (user.pets) profileFacts.push(`has pets: ${user.pets}`);
+    if (user.city) profileFacts.push(`lives in ${user.city}`);
+    if (Array.isArray(user.profile_facts)) profileFacts.push(...user.profile_facts.map(String));
+  }
   const personCity = user?.city ?? null;
 
   const state = { ragChunks: [], topSimilarity: 0, sufficient: false, liveResults: [], saved: [], toolResults: [], toolNames: [] };

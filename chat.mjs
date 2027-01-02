@@ -1,50 +1,8 @@
-// chat.mjs — StreetChat's brain: one function that turns a message into a reply.
-//
-//   chat({ userId, message, history }) ->
-//     { reply, sources, journalUsed, sufficient, topSimilarity }
-//
-// The flow:
-//   0. Orchestrator (orchestrator.mjs, Ernie 5.5 free): reads the message
-//      and decides one thing — database search or not — and exactly what
-//      the embedding model should pull; memory to write; what belongs in
-//      a tab. There is no second decider. Plain conversation skips
-//      retrieval entirely.
-//   1. Resolve the user (display name) from auth.mjs when a userId is given.
-//   2. RAG retrieval (rag.mjs) + live web (live.mjs, Tavily, only when
-//      the database is not enough):
-//      the tiny EMBEDDING model (qwen3-embedding-0-6b, 0.6B, via the Neon
-//      AI Gateway) turns the orchestrator's search query into numbers;
-//      vector search over the database applies the metadata tag filters
-//      (cost_tier, no_id_needed, walk_in) with the street-context defaults
-//      (free first, paid excluded). The chat model never searches tags
-//      and never reads embeddings — retrieval is the system's job,
-//      generation is the model's job.
-//   3. Journal context (journals.mjs): the personal journal for this user
-//      and the general journal, both by embedding similarity + recency.
-//      The search query embedding is reused, so the gateway is called
-//      once for the whole turn (twice when retrieval is skipped and
-//      journals embed the message themselves).
-//   4. Prompt (prompt.mjs): persona + journals + RAG chunks + live results
-//      + history. When retrieval was skipped, no RAG block at all.
-//   5. Model (model.mjs): TEMPORARY (Rose 2026-11-29) — Ernie on
-//      OpenRouter answers all chat turns while the main model trains;
-//      Featherless is bypassed, not removed (see ROUTE_ALL_TO_ERNIE
-//      in model.mjs). It answers ONLY from the retrieved chunks.
-//
-// If the primary model's key is missing, chat() fails immediately with a
-// clear error naming the missing env var — never a fake reply, never a
-// hardcoded fallback answer. The live model call is blocked until Rose
-// provides the key.
-//
-// A streaming variant (chatStream) yields reply chunks as they arrive.
+// chat.mjs — one chat turn. Every turn, signed in, anonymous, photo,
+// document, and SMS, goes through the same workflow in agent.mjs:
+// Gemini decides and uses tools, GLM writes the reply.
 import { loadEnv } from './env.mjs';
-import { retrieveRagWithLive, tavilySearch } from './live.mjs';
 import { runAgentTurn } from './agent.mjs';
-import { decide, getProfileFacts, runSaves, tabInstruction, appMenuInstruction } from './orchestrator.mjs';
-import { buildChatPrompt } from './prompt.mjs';
-import { getJournalContext } from './journals.mjs';
-import { getFallbackModel, getPrimaryModel, getImageModel, fallbackAvailable, invokeWithRetries } from './model.mjs';
-import { getUserById } from './auth.mjs';
 import { neon } from '@neondatabase/serverless';
 import { PDFParse } from 'pdf-parse';
 
@@ -90,193 +48,6 @@ export async function normalizeAttachments(raw) {
     }
   }
   return out;
-}
-
-// Gate + retrieval + journals for one turn, shared by chat() and
-// chatStream(). The orchestrator (Ernie, orchestrator.mjs) decides:
-// does this need the database, and exactly what should the embedding
-// model pull? Does it need the web? What belongs in a tab?
-// If the orchestrator cannot be reached, the turn goes on and searches
-// with the raw message — there is no second decider, so a bad
-// orchestrator call never drops a resource request.
-// Returns { gate, rag, journals, decision } where rag is null when the
-// orchestrator said no retrieval (plain conversation — no RAG, no web).
-// The journal feeds the prompt build — it is an input, not a gate. If
-// there is nothing in it (a brand-new account) or the lookup fails, the
-// prompt builds without it and the model answers anyway. A journal
-// failure never stops the response.
-const EMPTY_JOURNALS = { personal: [], general: [], entries: [] };
-async function safeJournalContext({ userId, queryText = null, queryEmbedding = null, envObj }) {
-  try {
-    return await getJournalContext({ userId, queryText, queryEmbedding, limit: 3, env: envObj });
-  } catch (e) {
-    console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'journal_context_failed', error: String(e?.message ?? e).slice(0, 200) }));
-    return EMPTY_JOURNALS;
-  }
-}
-
-// Nothing before the model may stop the response. If the database search
-// fails, the turn falls back to a live web search, and if that fails too,
-// the model still answers with no retrieved context.
-async function safeRetrieve({ query, topK, category, queryEmbedding, envObj, live }) {
-  try {
-    return await retrieveRagWithLive({ query, topK, category, queryEmbedding, env: envObj, live });
-  } catch (e) {
-    console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'rag_failed_web_fallback', error: String(e?.message ?? e).slice(0, 200) }));
-  }
-  let results = [];
-  try {
-    results = await tavilySearch(query, { env: envObj });
-  } catch (e) {
-    console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'web_fallback_failed', error: String(e?.message ?? e).slice(0, 200) }));
-  }
-  return {
-    query,
-    queryEmbedding: queryEmbedding ?? null,
-    chunks: [],
-    topSimilarity: 0,
-    sufficient: false,
-    confidence: 'none',
-    hotlinesMatched: [],
-    paidFallbackNote: null,
-    live: {
-      source: 'tavily',
-      searched: results.length > 0,
-      results,
-      sourceChecks: [],
-      note: results.length
-        ? `The services database could not be searched, so this turn used a live web search (Tavily) instead — ${results.length} result(s).`
-        : 'The services database could not be searched and the live web search returned nothing. Answer from what you know, and say plainly when you do not know something.',
-    },
-  };
-}
-
-// Answers to the decider's questions, as a step in the workflow.
-// The page sends the questions block back as the last assistant turn
-// (numbered lines), with the original request as the user turn before
-// it. The new message is the answers. Step by step:
-//   1. find the original request (user turn before the block)
-//   2. take the answers (the new message)
-//   3. hand the request and the answers to the decider together
-//   4. the decider writes the search query from them
-//   5. the search query goes to the embedder for the search
-// The query is the decider's — it is not the request plus the answers
-// stuck together. The answers are the facts the decider uses to write
-// an intelligent query.
-// Returns { request, historyBefore } or null when this turn is not an
-// answer to a questions block.
-function answeredQuestions(history) {
-  if (!Array.isArray(history) || history.length < 2) return null;
-  const block = history[history.length - 1];
-  if (!block || block.role !== 'assistant') return null;
-  const lines = String(block.content ?? '').split('\n').map((s) => s.trim()).filter(Boolean);
-  if (!lines.length || !lines.every((l) => /^\d+\.\s/.test(l))) return null;
-  const req = history[history.length - 2];
-  if (!req || req.role !== 'user') return null;
-  return { request: String(req.content ?? ''), historyBefore: history.slice(0, -2) };
-}
-
-async function gatherContext({ message, topK, category, userId, envObj, history = [], forceSkipRetrieval = false, language = 'en', planning = false }) {
-  if (forceSkipRetrieval) {
-    const journals = await safeJournalContext({ userId, queryText: message, envObj });
-    return { gate: { retrieve: false, reason: 'attachment-only' }, rag: null, journals, decision: null, profileFacts: [] };
-  }
-  // Known facts first: the person's PROFILE (city, age, pets, name) —
-  // the decider writes its search query from the prompt and the profile,
-  // and the profile also feeds the main model's reply, so the model
-  // knows who it is talking to. Journal notes are NOT decider facts:
-  // they are for conversation and relational maintenance, and feed the
-  // main model's prompt instead (knownJournals, returned below). A
-  // profile failure just means no known facts, never a failed turn.
-  const knownJournals = await safeJournalContext({ userId, queryText: message, envObj });
-  const profileFacts = await getProfileFacts({ userId, env: envObj });
-  // Orchestrator first. On any failure, the turn goes on without it.
-  let decision = null;
-  // Step 1-4: if this message answers the decider's questions, hand
-  // the decider the request with its answers, so it writes the search
-  // query from both — instead of the answers on their own.
-  const answered = answeredQuestions(history);
-  const decideMessage = answered ? `Original request: ${answered.request}\nAnswers: ${String(message)}` : message;
-  const decideHistory = answered ? answered.historyBefore : history;
-  try {
-    decision = await decide({ message: decideMessage, history: decideHistory, facts: profileFacts, env: envObj, language, planning });
-  } catch (e) {
-    console.error(JSON.stringify({ ts: new Date().toISOString(), event: 'orchestrator_failed', error: String(e?.message ?? e).slice(0, 200) }));
-    decision = null;
-  }
-  if (!decision) {
-    // The decider could not be reached. There is no second decider:
-    // the turn goes on and searches with the raw message, and the
-    // journal feeds the reply. Nothing goes bare because a fallback
-    // voted no.
-    const gate = { retrieve: true, reason: 'orchestrator-unreachable', semantic: null, keyword: { matched: false, signals: [] }, queryEmbedding: null };
-    const rag = await safeRetrieve({
-      query: message,
-      topK,
-      category,
-      envObj,
-    });
-    const journals = await safeJournalContext({ userId, queryEmbedding: rag.queryEmbedding, envObj });
-    return { gate, rag, journals, decision: null, profileFacts };
-  }
-  if (decision?.needs_info && Array.isArray(decision.questions) && decision.questions.length) {
-    // A fact needed to find the right resource is missing: the questions
-    // go out as a block in the chat, with no search and no main-model
-    // call this turn. The person's answers inform the next search.
-    return {
-      gate: { retrieve: false, reason: 'needs-info', semantic: null, keyword: { matched: false, signals: [] }, queryEmbedding: null },
-      rag: null,
-      journals: knownJournals,
-      decision,
-      profileFacts,
-    };
-  }
-  const gate = {
-    retrieve: decision.needs_search,
-    reason: decision.needs_search ? 'orchestrator-search' : 'orchestrator-chat',
-    semantic: null,
-    keyword: { matched: false, signals: [] },
-    queryEmbedding: null,
-  };
-  if (!decision.needs_search) {
-    // No search needed means no search — the database stays shut.
-    // The journal still feeds the reply: it is conversation, not retrieval.
-    return { gate, rag: null, journals: knownJournals, decision, profileFacts };
-  }
-  // The orchestrator's search_query is exactly what the embedding
-  // model pulls — not the whole message. The web leg runs only when
-  // the database is not enough; the retrieval decides that from its
-  // own results, not from a model call.
-  const rag = await safeRetrieve({
-    query: decision.search_query || message,
-    topK,
-    category,
-    envObj,
-    live: true,
-  });
-  const journals = await safeJournalContext({
-    userId,
-    queryEmbedding: rag.queryEmbedding,
-    envObj,
-  });
-  return { gate, rag, journals, decision, profileFacts };
-}
-
-function promptFor({ journals, rag, history, message, gate, attachments = [], systemPrompt = undefined, orchestratorNote = null, language = 'en', profileFacts = [] }) {
-  return buildChatPrompt({
-    journalUser: journals.personal,
-    journalGeneral: journals.general,
-    profileFacts,
-    ragChunks: rag ? rag.chunks : [],
-    history,
-    message,
-    live: rag ? rag.live : null,
-    retrievalSkipped: !gate.retrieve,
-    attachments,
-    orchestratorNote,
-    language,
-    ...(systemPrompt ? { systemPrompt } : {}),
-  });
 }
 
 // The model sometimes wraps its reasoning in <think>...</think> blocks.
@@ -354,25 +125,6 @@ export function cleanReply(text) {
   return out.trim();
 }
 
-function replyText(res) {
-  // Reasoning (if the server returns it) lives in additional_kwargs or in
-  // content blocks of type 'reasoning' — never in what the user sees.
-  // Only plain text blocks reach the reply.
-  const c = res.content;
-  let text;
-  if (typeof c === 'string') text = c;
-  else if (Array.isArray(c)) {
-    text = c
-      .map((p) => {
-        if (typeof p === 'string') return p;
-        if (p && p.type === 'text') return p.text ?? '';
-        return ''; // skip 'reasoning' and any other non-text block
-      })
-      .join('');
-  } else text = String(c ?? '');
-  return cleanReply(text);
-}
-
 function publicSources(chunks) {
   return (chunks ?? []).map((c) => ({
     title: c.title,
@@ -421,7 +173,8 @@ export async function chat({ userId = null, user: passedUser = null, message, hi
   let user = passedUser;
   if (userId && !user) {
     const sql = neon(envObj.DATABASE_URL);
-    user = await getUserById(sql, userId);
+    const rows = await sql`SELECT id, username, display_name, nickname, age, pets, city, profile_facts FROM users WHERE id = ${userId}`;
+    user = rows[0] ?? null;
   }
 
   // Every turn uses the same workflow. Images and extracted documents

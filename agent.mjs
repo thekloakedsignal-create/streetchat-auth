@@ -293,7 +293,8 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
         body: JSON.stringify({
           model: genModel,
           messages: genMessages,
-          ...(genFireworks ? { service_tier: 'priority', reasoning_effort: 'low' } : {}),
+          service_tier: 'priority',
+          reasoning_effort: 'low',
         }),
       });
       if (!res.ok) { lastError = new Error(`generation failed: ${res.status} ${await res.text().catch(() => '')}`.slice(0, 300)); continue; }

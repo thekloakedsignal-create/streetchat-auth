@@ -23,7 +23,6 @@ import { handleIncomingSms, createTextbeeClient } from './sms.mjs';
 import { createThread, getThread, getThreads, getThreadTurns, recordWebChatTurn } from './web_history.mjs';
 import { chat, normalizeAttachments } from './chat.mjs';
 import { submitPeerAdvice, listPendingPeerAdvice, reviewPeerAdvice } from './peer_advice.mjs';
-import { summarizeToJournal } from './journals.mjs';
 import { synthesizeSpeech, transcribeAudioOpenRouter, generateImage, generateSong, generateVideo, getVideoJob, writeStudioPrompt } from './media.mjs';
 import { listUserFiles, getUserFileDb, deleteUserFileDb, putUserFileDb } from './storage.mjs';
 
@@ -208,27 +207,6 @@ function publicUser(user) {
   };
 }
 
-// Best-effort journaling after a chat turn: never throws, never blocks the
-// reply. Failures are logged (without any conversation content).
-// summarizeFn defaults to the real summarizeToJournal; tests inject a stub
-// so no model call is made (Rose: build first, no live model tests yet).
-function journalAfterChat({ userId, transcript, names, summarizeFn = summarizeToJournal }) {
-  summarizeFn({ userId, transcript, names })
-    .then((r) => {
-      console.log(JSON.stringify({
-        ts: new Date().toISOString(), event: 'journal_written',
-        personal: Boolean(r.personal), general: Boolean(r.general),
-        generalSkipped: r.generalSkippedReason ?? null,
-      }));
-    })
-    .catch((err) => {
-      console.error(JSON.stringify({
-        ts: new Date().toISOString(), event: 'journal_failed',
-        error: String(err?.message ?? err),
-      }));
-    });
-}
-
 /**
  * Build the HTTP server. Dependencies are injected so tests can pass a fake
  * sendSms that captures replies instead of sending real SMS.
@@ -242,7 +220,7 @@ function journalAfterChat({ userId, transcript, names, summarizeFn = summarizeTo
  *     `summarizeToJournal` from journals.mjs); injected so tests can stub
  *     the model call in the journaling hook.
  */
-export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summarizeFn = summarizeToJournal, speakFn = synthesizeSpeech, transcribeFn = transcribeAudioOpenRouter, imageFn = generateImage, musicFn = generateSong, videoFn = generateVideo, videoJobFn = getVideoJob }) {
+export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, speakFn = synthesizeSpeech, transcribeFn = transcribeAudioOpenRouter, imageFn = generateImage, musicFn = generateSong, videoFn = generateVideo, videoJobFn = getVideoJob }) {
   const server = http.createServer(async (req, res) => {
     try {
       // CORS: the landing page runs on a different origin than this API, so
@@ -344,18 +322,6 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
                     phone, ok: sent.ok, batchId: sent.batchId ?? null,
                   }));
                   if (!sent.ok) sentOk = false;
-                }
-                // Journal a logged-in chat exchange once its reply was sent.
-                if (result.chatted === true && sentOk && result.userId) {
-                  journalAfterChat({
-                    userId: result.userId,
-                    transcript: [
-                      { role: 'user', content: text },
-                      { role: 'assistant', content: reply },
-                    ],
-                    names: [],
-                    summarizeFn,
-                  });
                 }
               })
               .catch((err) => {
@@ -517,15 +483,6 @@ export function createServer({ sql, sendSms, webhookSecret, chatFn = chat, summa
         // journaling failure must never fail the chat response. A questions
         // turn has no reply to journal — the answers turn is journaled.
         if (user && reply) {
-          journalAfterChat({
-            userId: session.userId,
-            transcript: [
-              { role: 'user', content: message.trim() || '[Attached file: ' + attachments.map((a) => a.name).join(', ') + ']' },
-              { role: 'assistant', content: reply },
-            ],
-            names: String(user.display_name ?? '').split(/\s+/).filter(Boolean),
-            summarizeFn,
-          });
           // Web chat history: save this turn into its thread, in the
           // background like the journal — a history failure must never
           // fail the chat response. Only real answers are recorded; a

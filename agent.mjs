@@ -83,13 +83,13 @@ export async function runAgentTurn({ userId = null, message, history = [], attac
   // Note: gender is NOT in the profile. The app never asks for
   // it and never stores it. If a resource is split by gender,
   // the model has to ask the person.
-  const state = { ragChunks: [], topSimilarity: 0, sufficient: false, liveResults: [], saved: [], toolResults: [] };
-  const record = (name, result) => { state.toolResults.push(`${name}: ${result}`); return result; };
+  const state = { ragChunks: [], topSimilarity: 0, sufficient: false, liveResults: [], saved: [], toolResults: [], toolNames: [] };
+  const record = (name, result) => { state.toolNames.push(name); state.toolResults.push(`${name}: ${result}`); return result; };
 
   const tools = [
     tool({
       name: 'searchDatabase',
-      description: 'Query the StreetChat services database. ALWAYS call this when the person asks for a resource, including a shelter bed for tonight. Never answer a resource question without searching first, even when you already know the entry point. The search results are part of the answer. The person's profile informs the search: for this resource, decide which of their facts change which result fits them, and include those facts in the query, so the search returns results that already fit this person. Leave out facts that do not change the answer for this resource. Do NOT call it for plain chat, joking, venting, feelings, brainstorming, or questions about the app itself.',
+      description: 'Query the StreetChat services database. ALWAYS call this when the person asks for a resource, including a shelter bed for tonight. Never answer a resource question without searching first, even when you already know the entry point. The search results are part of the answer. The person\'s profile informs the search: for this resource, decide which of their facts change which result fits them, and include those facts in the query, so the search returns results that already fit this person. Leave out facts that do not change the answer for this resource. Do NOT call it for plain chat, joking, venting, feelings, brainstorming, or questions about the app itself.',
       inputSchema: z.object({ query: z.string().describe('Natural-language search query in plain words, not the whole message, with the city when it narrows the search, for example "free meals Anaheim"') }),
       execute: async ({ query }) => {
         // The model writes the query from the person's message plus
@@ -243,6 +243,7 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     stopWhen: stepCountIs(10),
   });
   await result.getText();
+  console.log(JSON.stringify({ event: 'decision', search: state.toolNames.some((n) => n === 'searchDatabase' || n === 'searchWeb') ? 'yes' : 'no', tools: state.toolNames, ragChunks: state.ragChunks.length, webResults: state.liveResults.length, saved: state.saved, generationModel: envObj.GENERATION_MODEL ?? null }));
   const packet = state.toolResults.length
     ? `Workflow results:\n${state.toolResults.join('\n\n')}`
     : 'Workflow results: no search or save was needed for this message.';

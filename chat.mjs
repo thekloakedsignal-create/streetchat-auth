@@ -462,30 +462,6 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
   };
 }
 
-/**
- * Streaming variant. Yields reply text chunks as they arrive from the model.
- * Same retrieval + prompt as chat(); the returned value is an async generator.
- * Usage: for await (const piece of chatStream({...})) process.stdout.write(piece);
- */
-export async function* chatStream({ userId = null, message, history = [], topK = 8, category = null, env = null, language = 'en' } = {}) {
-  if (!message || !String(message).trim()) throw new Error('chatStream: message is required.');
-  const envObj = getEnv(env);
-  const lang = language === 'es' ? 'es' : 'en';
-  // TEMPORARY (Rose 2026-11-29): Ernie while the main model trains —
-  // see ROUTE_ALL_TO_ERNIE in model.mjs.
-  const model = getPrimaryModel(envObj);
-
-  const { gate, rag, journals, decision, profileFacts } = await gatherContext({ message, topK, category, userId, envObj, history, language: lang });
-
-  const streamNote = [decision ? tabInstruction(decision) : null, decision ? appMenuInstruction(decision) : null, decision?.inform].filter(Boolean).join(' ') || null;
-  const messages = promptFor({ journals, rag, history, message, gate, orchestratorNote: streamNote, language: lang, profileFacts });
-
-  const stream = await model.stream(messages);
-  for await (const chunk of stream) {
-    yield replyText(chunk);
-  }
-}
-
 // CLI smoke check: verifies the missing-key error path without a live call.
 //   node chat.mjs "where can I get Narcan?"
 // With FEATHERLESS_API_KEY + FEATHERLESS_MODEL set, this does a real turn.

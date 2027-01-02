@@ -266,7 +266,7 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
   ];
 
   const result = callModel(openRouter, {
-    model: envObj.GEMINI_AGENT_MODEL || AGENT_MODEL,
+    model: AGENT_MODEL,
     instructions: workflowInstructions,
     input,
     tools,
@@ -274,7 +274,7 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     stopWhen: stepCountIs(10),
   });
   await result.getText();
-  console.log(JSON.stringify({ event: 'decision', search: state.toolNames.some((n) => n === 'searchDatabase' || n === 'searchWeb') ? 'yes' : 'no', tools: state.toolNames, ragChunks: state.ragChunks.length, webResults: state.liveResults.length, saved: state.saved, workflowModel: envObj.GEMINI_AGENT_MODEL || AGENT_MODEL, generationModel: envObj.GENERATION_MODEL ?? null }));
+  console.log(JSON.stringify({ event: 'decision', search: state.toolNames.some((n) => n === 'searchDatabase' || n === 'searchWeb') ? 'yes' : 'no', tools: state.toolNames, ragChunks: state.ragChunks.length, webResults: state.liveResults.length, saved: state.saved, workflowModel: AGENT_MODEL, generationModel: envObj.GENERATION_MODEL ?? null }));
 
   // One simple packet to GLM: exact system prompt, then history,
   // current message, and the raw tool results. Nothing else.

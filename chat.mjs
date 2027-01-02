@@ -403,7 +403,7 @@ function publicSources(chunks) {
  *   retrieval (plain conversation); gate carries the reason + scores;
  *   live carries the Tavily/re-fetch summary when retrieval ran.
  */
-export async function chat({ userId = null, message, history = [], topK = 8, category = null, env = null, attachments = [], language = 'en', planning = false } = {}) {
+export async function chat({ userId = null, user: passedUser = null, message, history = [], topK = 8, category = null, env = null, attachments = [], language = 'en', planning = false } = {}) {
   const atts = (Array.isArray(attachments) ? attachments : []).filter(
     (a) => a && (
       (a.kind === 'image' && typeof a.dataUrl === 'string' && a.dataUrl.startsWith('data:image/')) ||
@@ -418,8 +418,8 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
 
   const envObj = getEnv(env);
   const lang = language === 'es' ? 'es' : 'en';
-  let user = null;
-  if (userId) {
+  let user = passedUser;
+  if (userId && !user) {
     const sql = neon(envObj.DATABASE_URL);
     user = await getUserById(sql, userId);
   }
@@ -428,6 +428,7 @@ export async function chat({ userId = null, message, history = [], topK = 8, cat
   // are inputs to the generation model, not a separate chat architecture.
   const agent = await runAgentTurn({
     userId,
+    user,
     message: effectiveMessage,
     history,
     attachments: atts,

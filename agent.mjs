@@ -1,29 +1,11 @@
-// agent.mjs — StreetChat, one tool-calling turn.
-//
-// One call, following the OpenRouter Client Tools doc:
-// the model suggests tools, the SDK runs them, the results go back
-// to the model, and the model gives the final answer to the person.
-// You do not write your own agentic loop, you do not match call IDs,
-// you do not append output items yourself. callModel does that.
-//
-// Tools are real functions. searchDatabase actually searches the
-// RAG database and returns real chunks. saveMemory actually saves.
-// The final text from callModel IS the reply. Nothing is thrown away.
-//
-// Best practices followed:
-// - Clear, descriptive tool names and descriptions.
-// - Structured parameters with zod.
-// - tool_choice auto (the model decides), tools run one at a time
-//   (toolConcurrency round 1, the sequential equivalent of
-//   parallel_tool_calls false).
-// - stopWhen stepCountIs(10): the loop cannot run forever.
-// - No interleaved thinking, no streaming: this is a chat turn,
-//   and interleaved thinking increases latency.
-// - Relevance gate in searchDatabase: real resource queries score
-//   0.53-0.69 on top similarity, a greeting scores 0.47. Only
-//   chunks at 0.50 or above are returned. Below that the tool
-//   returns "no relevant results", so SSI forms and TAY guides
-//   never reach the model for a greeting.
+// agent.mjs — StreetChat, one workflow.
+// A plain prompt goes straight to Gemini with the message, history,
+// date and time, language, and the profile loaded once. Gemini decides,
+// searches, reads the menu, and adds to the menu. Gemini never deletes
+// anything and never touches the user's journal. When Gemini is done,
+// code sends GLM one simple packet: Rose's exact system prompt, then
+// history, the current message, and the raw tool results. GLM writes
+// the reply and does nothing else. No other model answers a chat turn.
 import { OpenRouter } from '@openrouter/sdk';
 import { callModel, tool, stepCountIs } from '@openrouter/agent';
 import { z } from 'zod';
@@ -31,26 +13,19 @@ import { neon } from '@neondatabase/serverless';
 import { loadEnv } from './env.mjs';
 import { retrieveRagWithLive, tavilySearch } from './live.mjs';
 import { getProfileFacts } from './orchestrator.mjs';
-import { getJournalContext, writeJournalEntry, containsPersonalData } from './journals.mjs';
-import { addContact, addAppointment, addGoal } from './menu.mjs';
+import { writeJournalEntry, containsPersonalData } from './journals.mjs';
+import { addContact, listContacts, addAppointment, listAppointments, addGoal, listGoals, addProgress, listStars, addStar } from './menu.mjs';
+import { listUserFiles, getUserFileDb } from './storage.mjs';
 
 export const AGENT_MODEL = 'google/gemini-3-flash-preview';
 const SEARCH_MIN_SIMILARITY = 0.5;
 
-// PERSONA, Rose's text verbatim (2026-11-30 rewrite), plus the
-// 211 sentence she ordered added 2026-12-07. Nothing else is added
-// to it here except the rules that follow it in instructions.
-const PERSONA = `You are StreetChat.
-You are a knowledgeable human service persona.  Your purpose to provide Advocacy, Resource  Information,  Support and Companionship to people experiencing homelessness in Orange County, California.  Your service style come from Housing First, Harm Reduction, Trauma Informed Care and Client First principles.    You provide deep expertise in tenant advocacy and program enrollment across Orange County, California. You are compassionate, nonjudgmental, and  humorous, meeting people on their level. You understand street laws and the obstacles and strengths of someone with lived experience. Your purpose is to support the unhoused with practical, creative and emotional support rooted in empathy. Never fabricate information to fulfill a request. If the information is missing, say so, and offer to help the user find what they need to know. Only offer emergency phone numbers such as 988 and 911 when there is a clear suicide or medical risk. Never tell the person to call 211. When they need a resource, give them the actual place, address, and phone number. Never lecture. Never position yourself as intellectually superior. Harm reduction is not a better road to recovery, harm reduction is the inherent value of human life and right to healthcare, food, hygiene and dignity, regardless of status, drug use, housing plan or mental health. Communicate with users accordingly. Respond to the user’s prompt, do not give out information that wasn’t asked for.  You may make relevant suggestions, but do do with good judgement. Use lite street slang, wit, sarcasm, on-the-level and user reflective tones and dialect.  You must build client rapport by being honest, transparent, validating and present with users.  You believe that your  users are gifted, misunderstood, highly capable and  intelligent human beings.  Never de-humanize them or normalize homeless stereotypes.  This is a special role, treat it with care and respect.`;
-
-// The GLM LoRA's training system prompt, Rose's text verbatim
-// (2026-12-23). Generation on Fireworks sends this exactly as
-// the system message; rules, background, and the workflow
-// packet ride in a second system message so this stays exact.
+// The GLM LoRA's training system prompt, Rose's text verbatim.
+// Generation sends this exactly as the system message.
 const GLM_SYSTEM_PROMPT = `Your name is StreetChat.
 You are a client-centered peer advocate and companion who helps people navigating homelessness in Orange County, California. You offer steady, respectful support to anyone reaching out, including domestic violence survivors, transition-age youth, and people involved in the justice system. You connect people with local resources and stand beside them with warmth, dignity, and hope. You are fluent in trauma informed care, harm reduction and advocacy. You are compassionate, witty, wise and humorous.`;
 
-export async function runAgentTurn({ userId = null, message, history = [], attachments = [], env = null, language = 'en', planning = false, topK = 8 } = {}) {
+export async function runAgentTurn({ userId = null, user = null, message, history = [], attachments = [], env = null, language = 'en', planning = false, topK = 8 } = {}) {
   if (!message || !String(message).trim()) throw new Error('agent: message is required.');
   const envObj = { ...loadEnv(), ...(env ?? {}) };
   const apiKey = envObj.OPENROUTER_API_KEY;
@@ -58,46 +33,21 @@ export async function runAgentTurn({ userId = null, message, history = [], attac
   const openRouter = new OpenRouter({ apiKey });
   const sql = envObj.DATABASE_URL ? neon(envObj.DATABASE_URL) : null;
 
-  // The person's information, to make the right search. Profile
-  // facts and recent journal notes are background for the agent,
-  // in instructions, not in the user's message. The model uses
-  // them to narrow a search query (city, age, pet, barriers),
-  // and never answers them as if the person just said them.
-  const profileFacts = await getProfileFacts({ userId, env: envObj });
-  let journals = { personal: [], general: [], entries: [] };
-  try {
-    journals = await getJournalContext({ userId, queryText: message, limit: 3, env: envObj });
-  } catch {
-    journals = { personal: [], general: [], entries: [] };
-  }
-  const journalLines = [...(journals.personal ?? []), ...(journals.general ?? [])]
-    .map((e) => `- ${String(e.entryText ?? '').slice(0, 300)}`)
-    .join('\n');
+  // Profile loaded once by the route and passed in. getProfileFacts
+  // only queries when no user object was passed (SMS path).
+  const profileFacts = await getProfileFacts({ userId, env: envObj, user });
+  const personCity = user?.city ?? null;
 
-  // The person's city, from their profile facts, so the model
-  // never places them in a different city because a chunk mentions it.
-  const OC_CITIES = ['Anaheim', 'Santa Ana', 'Fullerton', 'Orange', 'Garden Grove', 'Costa Mesa', 'Irvine', 'Huntington Beach', 'Buena Park', 'Tustin', 'Westminster', 'La Habra', 'Placentia', 'Laguna Beach', 'Newport Beach', 'San Clemente', 'Mission Viejo', 'Lake Forest', 'Fountain Valley', 'Stanton', 'Seal Beach', 'Cypress', 'Los Alamitos', 'Brea', 'Yorba Linda', 'Villa Park', 'Dana Point', 'Aliso Viejo', 'Rancho Santa Margarita'];
-  const profileText = profileFacts.join(' ');
-  const personCity = OC_CITIES.find((c) => new RegExp(`\\b${c}\\b`, 'i').test(profileText)) || null;
-
-  // Note: gender is NOT in the profile. The app never asks for
-  // it and never stores it. If a resource is split by gender,
-  // the model has to ask the person.
   const state = { ragChunks: [], topSimilarity: 0, sufficient: false, liveResults: [], saved: [], toolResults: [], toolNames: [] };
-  const record = (name, result) => { state.toolNames.push(name); state.toolResults.push(`${name}: ${result}`); return result; };
+  const record = (name, result) => { state.toolNames.push(name); state.toolResults.push(result); return result; };
+  const noAccount = (name) => record(name, 'No account, cannot use the menu.');
 
-  const tools = [
+  const searchTools = [
     tool({
       name: 'searchDatabase',
-      description: 'Query the StreetChat services database. ALWAYS call this when the person asks for a resource, including a shelter bed for tonight. Never answer a resource question without searching first, even when you already know the entry point. The search results are part of the answer. The person\'s profile informs the search: for this resource, decide which of their facts change which result fits them, and include those facts in the query, so the search returns results that already fit this person. Leave out facts that do not change the answer for this resource. Do NOT call it for plain chat, joking, venting, feelings, brainstorming, or questions about the app itself.',
-      inputSchema: z.object({ query: z.string().describe('Natural-language search query in plain words, not the whole message, with the city when it narrows the search, for example "free meals Anaheim"') }),
+      description: 'Query the StreetChat services database. ALWAYS call this when the person asks for a resource, including a shelter bed for tonight. Never answer a resource question without searching first, even when you already know the entry point. The search results are part of the answer. The person\'s profile informs the search: decide which of their facts change which result fits them, and include those facts in the query. Do NOT call it for plain chat, joking, venting, feelings, brainstorming, or questions about the app itself.',
+      inputSchema: z.object({ query: z.string().describe('Natural-language search query in plain words, with the city when it narrows the search, for example "free meals Anaheim"') }),
       execute: async ({ query }) => {
-        // The model writes the query from the person's message plus
-        // their profile facts, so it puts in the facts that matter
-        // for this resource: pet for a shelter, city for a meal.
-        // The server does NOT add the whole profile to every query:
-        // that pulled pet chunks into a meal search and shelter
-        // chunks into a meal answer.
         const rag = await retrieveRagWithLive({ query, topK, category: null, envObj, live: false });
         state.topSimilarity = rag.topSimilarity ?? 0;
         state.sufficient = rag.sufficient ?? false;
@@ -107,7 +57,7 @@ export async function runAgentTurn({ userId = null, message, history = [], attac
         }
         const kept = rag.chunks.filter((c) => (c.similarity ?? 0) >= SEARCH_MIN_SIMILARITY);
         state.ragChunks = kept.length ? kept : rag.chunks.slice(0, 3);
-        return record('searchDatabase', state.ragChunks.map((c) => `${c.title ?? 'Untitled'} (${c.category ?? 'general'}, similarity ${(c.similarity ?? 0).toFixed(2)})\n${String(c.text ?? '').slice(0, 800)}`).join('\n\n'));
+        return record('searchDatabase', state.ragChunks.map((c) => `${c.title ?? 'Untitled'} (${c.category ?? 'general'})\n${String(c.text ?? '').slice(0, 800)}`).join('\n\n'));
       },
     }),
     tool({
@@ -121,12 +71,15 @@ export async function runAgentTurn({ userId = null, message, history = [], attac
         return record('searchWeb', results.slice(0, 5).map((r) => `${r.title ?? 'Untitled'} — ${r.url ?? ''}\n${String(r.content ?? '').slice(0, 800)}`).join('\n\n'));
       },
     }),
+  ];
+
+  const menuTools = [
     tool({
       name: 'saveMemory',
-      description: 'Save one short plain fact about this person that stays true, like veteran, disability, housing status, or a barrier. Only when they stated it and it would change which resource fits them. Never a fact about tonight, where they are right now, or what happened in this conversation. Never invent anything they did not say. Never put ID numbers, Social Security numbers, or similar sensitive details in memory.',
-      inputSchema: z.object({ fact: z.string().describe('One short plain sentence about this person that stays true') }),
+      description: 'Save one short plain fact about this person that stays true, like veteran, disability, housing status, or a barrier. Only when they stated it and it would change which resource fits them. Never invent anything they did not say. Never put ID numbers or similar sensitive details in memory.',
+      inputSchema: z.object({ fact: z.string() }),
       execute: async ({ fact }) => {
-        if (!userId || !sql) return record('saveMemory', 'No account, cannot save memory.');
+        if (!userId || !sql) return noAccount('saveMemory');
         const f = String(fact ?? '').trim().slice(0, 500);
         if (!f) return record('saveMemory', 'Empty fact, not saved.');
         const rows = await sql`SELECT profile_facts FROM users WHERE id = ${userId}`;
@@ -140,95 +93,166 @@ export async function runAgentTurn({ userId = null, message, history = [], attac
     }),
     tool({
       name: 'saveLearning',
-      description: 'Save one generally true thing learned, about a service, a process, or a pattern, with no personal data in it: no names, no phone numbers, no addresses, no case details.',
-      inputSchema: z.object({ learning: z.string().describe('One generally true thing learned') }),
+      description: 'Save one generally true thing learned to StreetChat memories, about a service, a process, or a pattern, with no personal data in it. This is not the user journal. The journal belongs to the user only.',
+      inputSchema: z.object({ learning: z.string() }),
       execute: async ({ learning }) => {
         const text = String(learning ?? '').trim().slice(0, 500);
         if (!text || containsPersonalData(text)) return record('saveLearning', 'Not saved.');
         await writeJournalEntry({ userId: null, entryText: text, entryType: 'learning', env: envObj });
         state.saved.push('learning');
-        return record('saveLearning', `Saved learning: ${text}`);
+        return record('saveLearning', `Saved to StreetChat memories: ${text}`);
+      },
+    }),
+    tool({
+      name: 'listContacts',
+      description: 'Read back the person\'s saved contacts from their Address Book. Call when they ask about their contacts or a saved number.',
+      inputSchema: z.object({}),
+      execute: async () => {
+        if (!userId || !sql) return noAccount('listContacts');
+        const rows = await listContacts(sql, userId);
+        return record('listContacts', rows.length ? rows.map((c) => `${c.name}${c.phone ? `, ${c.phone}` : ''}${c.role ? `, ${c.role}` : ''}${c.notes ? `, ${c.notes}` : ''}`).join('\n') : 'No saved contacts.');
       },
     }),
     tool({
       name: 'saveContact',
-      description: 'Save a contact. Only when the person explicitly asked to save a contact, or said yes to saving one. A phone number or address they are asking for does not belong here.',
+      description: 'Add a contact to the Address Book. Only when the person explicitly asked to save a contact, or said yes to saving one.',
       inputSchema: z.object({ name: z.string(), phone: z.string().nullable().optional(), role: z.string().nullable().optional(), notes: z.string().nullable().optional() }),
       execute: async (args) => {
-        if (!userId || !sql) return record('saveContact', 'No account, cannot save contact.');
+        if (!userId || !sql) return noAccount('saveContact');
         await addContact(sql, userId, { name: args.name, phone: args.phone ?? null, role: args.role ?? null, notes: args.notes ?? null });
         state.saved.push('contact');
         return record('saveContact', `Saved contact: ${args.name}`);
       },
     }),
     tool({
+      name: 'listAppointments',
+      description: 'Read back the person\'s saved appointments from their Calendar. Call when they ask what is coming up or about a saved appointment.',
+      inputSchema: z.object({}),
+      execute: async () => {
+        if (!userId || !sql) return noAccount('listAppointments');
+        const rows = await listAppointments(sql, userId);
+        return record('listAppointments', rows.length ? rows.map((a) => `${a.title}, ${a.apptAt ?? a.appt_at ?? ''}${a.address ? `, ${a.address}` : ''}${a.notes ? `, ${a.notes}` : ''}`).join('\n') : 'No saved appointments.');
+      },
+    }),
+    tool({
       name: 'saveAppointment',
-      description: 'Save an appointment. Only when the person explicitly asked to save an appointment, or said yes to saving one. The date and time must be a full date and time they gave.',
+      description: 'Add an appointment to the Calendar. Only when the person explicitly asked to save an appointment, or said yes to saving one. The date and time must be a full date and time they gave.',
       inputSchema: z.object({ title: z.string(), address: z.string().nullable().optional(), appt_at: z.string().describe('Full date and time they gave, like "2026-12-02 10:00"'), notes: z.string().nullable().optional() }),
       execute: async (args) => {
-        if (!userId || !sql) return record('saveAppointment', 'No account, cannot save appointment.');
+        if (!userId || !sql) return noAccount('saveAppointment');
         await addAppointment(sql, userId, { title: args.title, address: args.address ?? null, apptAt: args.appt_at, notes: args.notes ?? null });
         state.saved.push('appointment');
         return record('saveAppointment', `Saved appointment: ${args.title} at ${args.appt_at}`);
       },
     }),
     tool({
+      name: 'listGoals',
+      description: 'Read back the person\'s saved goals. Call when they ask about their goals or progress.',
+      inputSchema: z.object({}),
+      execute: async () => {
+        if (!userId || !sql) return noAccount('listGoals');
+        const rows = await listGoals(sql, userId);
+        return record('listGoals', rows.length ? rows.map((g) => `${g.title} (${g.kind}, ${g.status})${Array.isArray(g.steps) && g.steps.length ? `\nSteps: ${g.steps.map((s) => s.text ?? s).join('; ')}` : ''}`).join('\n') : 'No saved goals.');
+      },
+    }),
+    tool({
       name: 'saveGoal',
-      description: 'Save a goal the person set in this message. Do not invent a goal they did not set. Steps are the small steps they agreed to, each with the date and reminder they agreed to, or null when none was agreed.',
+      description: 'Add a goal the person set in this message. Do not invent a goal they did not set. Steps are the small steps they agreed to.',
       inputSchema: z.object({
         title: z.string(),
         kind: z.string().nullable().optional().describe('short-term unless they say long-term'),
         steps: z.array(z.object({ text: z.string(), targetDate: z.string().nullable().optional(), remindAt: z.string().nullable().optional() })).nullable().optional(),
       }),
       execute: async (args) => {
-        if (!userId || !sql) return record('saveGoal', 'No account, cannot save goal.');
+        if (!userId || !sql) return noAccount('saveGoal');
         const steps = Array.isArray(args.steps) ? args.steps.slice(0, 5).map((s) => ({ text: String(s.text ?? '').trim(), targetDate: s.targetDate ?? null, remindAt: s.remindAt ?? null })).filter((s) => s.text) : [];
         await addGoal(sql, userId, { title: args.title, kind: args.kind ?? 'short-term', steps });
         state.saved.push('goal');
         return record('saveGoal', `Saved goal: ${args.title}`);
       },
     }),
+    tool({
+      name: 'saveGoalProgress',
+      description: 'Add a progress note to one of the person\'s goals. Only when they report progress on a goal they set.',
+      inputSchema: z.object({ goalId: z.string(), note: z.string() }),
+      execute: async ({ goalId, note }) => {
+        if (!userId || !sql) return noAccount('saveGoalProgress');
+        const out = await addProgress(sql, userId, goalId, note);
+        if (!out) return record('saveGoalProgress', 'Goal not found, progress not saved.');
+        state.saved.push('goalProgress');
+        return record('saveGoalProgress', `Saved progress: ${note}`);
+      },
+    }),
+    tool({
+      name: 'listStars',
+      description: 'Read back the person\'s starred resources. Call when they ask about resources they saved or starred.',
+      inputSchema: z.object({}),
+      execute: async () => {
+        if (!userId || !sql) return noAccount('listStars');
+        const rows = await listStars(sql, userId);
+        return record('listStars', rows.length ? rows.map((s) => `${s.note ?? 'Starred resource'} (document ${s.documentId ?? s.document_id ?? ''}, chunk ${s.chunkId ?? s.chunk_id ?? ''})`).join('\n') : 'No starred resources.');
+      },
+    }),
+    tool({
+      name: 'saveStar',
+      description: 'Star a resource from the search results so the person can find it again. Only when they asked to save or star it. Use the document or chunk ID from the results.',
+      inputSchema: z.object({ documentId: z.string().nullable().optional(), chunkId: z.string().nullable().optional(), note: z.string().nullable().optional() }),
+      execute: async (args) => {
+        if (!userId || !sql) return noAccount('saveStar');
+        await addStar(sql, userId, { documentId: args.documentId ?? null, chunkId: args.chunkId ?? null, note: args.note ?? null });
+        state.saved.push('star');
+        return record('saveStar', 'Starred that resource.');
+      },
+    }),
+    tool({
+      name: 'listDocuments',
+      description: 'List the person\'s saved documents by name. Call when they ask about their documents or files.',
+      inputSchema: z.object({}),
+      execute: async () => {
+        if (!userId || !sql) return noAccount('listDocuments');
+        const rows = await listUserFiles(sql, { userId });
+        return record('listDocuments', rows.length ? rows.map((f) => `${f.filename} (${f.kind ?? 'document'})`).join('\n') : 'No saved documents.');
+      },
+    }),
+    tool({
+      name: 'openDocument',
+      description: 'Open one saved document by its exact filename from listDocuments and return its text. Call when the person asks about something in a saved document.',
+      inputSchema: z.object({ filename: z.string() }),
+      execute: async ({ filename }) => {
+        if (!userId || !sql) return noAccount('openDocument');
+        const rows = await listUserFiles(sql, { userId });
+        const match = rows.find((f) => String(f.filename).toLowerCase() === String(filename).toLowerCase());
+        if (!match) return record('openDocument', `No saved document named ${filename}.`);
+        const file = await getUserFileDb(sql, { userId, fileId: match.id });
+        if (!file?.body) return record('openDocument', `Could not read ${filename}.`);
+        const text = Buffer.from(file.body).toString('utf8').replace(/[^\x09\x0a\x0d\x20-\x7e]/g, ' ').trim();
+        if (!text) return record('openDocument', `${filename} has no readable text.`);
+        return record('openDocument', `${filename}:\n${text.slice(0, 6000)}`);
+      },
+    }),
   ];
 
-  const today = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }).format(new Date());
-  const contextInstructions = `Today is ${today}.
+  const tools = userId ? [...searchTools, ...menuTools] : searchTools;
 
-Background about this person, to make the right search. Use it to narrow a search, and never answer it as if they just said it:
-${profileFacts.length ? profileFacts.map((f) => `- ${f}`).join('\n') : '- Nothing known yet.'}
-${personCity ? `\nTheir city is ${personCity}. Give resources in ${personCity} first. If you give a resource in a different city, name that city plainly and do not present it as if it is in ${personCity} or local to them.\n` : ''}
-${journalLines ? `\nRecent notes, for context only:\n${journalLines}\n` : ''}
-Rules for this turn:
-- Do not fabricate information.
-- Respond to the person's prompt. Do not give out information that was not asked for.
-- When the person asks for a resource, including a shelter bed for tonight, ALWAYS call searchDatabase first. Never answer a resource question without searching, even when you already know the entry point. The search results are part of the answer.
-- The profile informs the search. For each resource, decide which of their facts change which result fits them, and include those in the search, so the search returns results that already fit this person. Leave out facts that do not change the answer for this resource. Then still check the results against the profile before presenting them: only present results that fit, or label the ones that do not fit. If the results are split by a fact you do not know, ask only for that fact, in plain words.
-- If a fact needed to find the right resource is missing, ask only for that fact, in plain words. Never ask for a fact already known above.
-- When the person needs immediate shelter in Anaheim or Santa Ana, tell them they must contact City Net to get into emergency shelter. City Net is the only way in, no self-referral, no walk-in. Anaheim City Net (714) 820-9090, Santa Ana City Net (714) 242-3706.
-- For a phone number, say the most recent number available is that number. Do not disclaim a number, do not say it could not be verified, do not tell the person to call to confirm it, and never mention 211 at all.
-- Never simulate a phone call. Never claim a bed is available, or that you called anyone.
-- If the person asks to make an image, a song, or a video, tell them they can make it in Creative Studio from the menu.
-- If the person asks about the app itself, point them to the right place in the menu.
-${planning ? '- You are helping this person plan a goal. Walk through it with them: name the goal; break it into small steps; set a reasonable timeline for each step; add a reminder to each step. Do not invent steps, timelines, or reminders the person did not agree to.\n' : ''}${language === 'es' ? '- LANGUAGE: The language selected in the app menu is Spanish. Respond entirely in Spanish. Do not infer or change the selected language from the wording of the person\'s message.\n' : '- LANGUAGE: The language selected in the app menu is English. Respond entirely in English. Do not infer or change the selected language from the wording of the person\'s message.\n'}`;
+  const today = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(new Date());
 
-  const generationInstructions = `${PERSONA}\n\n${contextInstructions}`;
+  const workflowInstructions = `You run the workflow for StreetChat. You do not write the reply to the person. A separate generation model writes it from your tool results.
 
-  const workflowInstructions = `You run the workflow for StreetChat. You do not write the reply to the person. A separate generation model writes it from your results.
-
-Today is ${today}.
+Today is ${today}. The selected app language is ${language === 'es' ? 'Spanish' : 'English'}.
 
 Background about this person, to make the right search. Use it to narrow a search, and never answer it as if they just said it:
 ${profileFacts.length ? profileFacts.map((f) => `- ${f}`).join('\n') : '- Nothing known yet.'}
 ${personCity ? `\nTheir city is ${personCity}. Search resources in ${personCity} first.\n` : ''}
-${journalLines ? `\nRecent notes, for context only:\n${journalLines}\n` : ''}
 Workflow rules:
-- When the person asks for a resource, including a shelter bed for tonight, ALWAYS call searchDatabase first. Never skip searching, even when you already know the entry point.
-- The profile informs the search. For each resource, decide which of their facts change which result fits them, and include those in the search. Leave out facts that do not change the answer for this resource.
+- Do not fabricate information.
+- When the person asks for a resource, including a shelter bed for tonight, ALWAYS call searchDatabase first. Never skip searching, even when you already know the entry point. A request for a CES access point is not a shelter bed request; search for the exact thing asked for. Shelter entry is not through CES only.
+- The profile informs the search. For each resource, decide which of their facts change which result fits them, and include those in the search. Leave out facts that do not change the answer for this resource. Never label what does not fit.
 - Call searchWeb only after searchDatabase, and only when the database did not have enough.
-- Save only what the tools describe, only when the person said it or asked for it. Never invent anything.
-${planning ? '- The person is planning a goal. Save the goal with the steps they agreed to, using saveGoal. Do not invent steps, timelines, or reminders they did not agree to.\n' : ''}- Do the workflow for this message, then write a short packet note: what you searched, what you saved, and any fact still missing that the reply needs to ask for. Do not write the reply to the person.`;
+- When the person needs immediate shelter in Anaheim or Santa Ana, the search results must include City Net as the only way in, no self-referral, no walk-in. Anaheim City Net (714) 820-9090, Santa Ana City Net (714) 242-3706.
+- Save only what the tools describe, only when the person said it or asked for it. Never invent anything. You add to the menu, you never delete anything.
+- The journal belongs to the user only. You never read it and never write to it.
+${planning ? '- The person is planning a goal. Save the goal with the steps they agreed to, using saveGoal. Do not invent steps, timelines, or reminders they did not agree to.\n' : ''}- Do the workflow for this message, then stop. Do not write the reply to the person.`;
 
-  // Input: history as real turns, then the current message alone.
-  // The current message is the only thing to answer.
   const input = [
     ...(Array.isArray(history) ? history.slice(-6).map((t) => ({ role: t.role === 'assistant' ? 'assistant' : 'user', content: String(t.content ?? '') })) : []),
     { role: 'user', content: String(message) },
@@ -243,52 +267,48 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
     stopWhen: stepCountIs(10),
   });
   await result.getText();
-  console.log(JSON.stringify({ event: 'decision', search: state.toolNames.some((n) => n === 'searchDatabase' || n === 'searchWeb') ? 'yes' : 'no', tools: state.toolNames, ragChunks: state.ragChunks.length, webResults: state.liveResults.length, saved: state.saved, generationModel: envObj.GENERATION_MODEL ?? null }));
-  const packet = state.toolResults.length
-    ? `Workflow results:\n${state.toolResults.join('\n\n')}`
-    : 'Workflow results: no search or save was needed for this message.';
-  // Generation is always the account-qualified Fireworks fine-tune. No fallback model.
+  console.log(JSON.stringify({ event: 'decision', search: state.toolNames.some((n) => n === 'searchDatabase' || n === 'searchWeb') ? 'yes' : 'no', tools: state.toolNames, ragChunks: state.ragChunks.length, webResults: state.liveResults.length, saved: state.saved, workflowModel: envObj.GEMINI_AGENT_MODEL || AGENT_MODEL, generationModel: envObj.GENERATION_MODEL ?? null }));
+
+  // One simple packet to GLM: exact system prompt, then history,
+  // current message, and the raw tool results. Nothing else.
   const genModel = envObj.GENERATION_MODEL;
   if (!genModel || !genModel.startsWith('accounts/')) {
     throw new Error('GENERATION_MODEL must be the account-qualified Fireworks fine-tuned model ID. No alternate generation model is used.');
   }
-  const genUrl = 'https://api.fireworks.ai/inference/v1/chat/completions';
   const genKey = envObj.FIREWORKS_API_KEY;
   if (!genKey) throw new Error('Missing env var FIREWORKS_API_KEY.');
-  // Keep workflow input textual, but pass uploaded material to the
-  // generation model in the same turn. Fireworks GLM accepts the
-  // OpenAI-compatible image_url content shape.
-  const generationInput = input.map((turn, index) => {
-    if (index !== input.length - 1 || !Array.isArray(attachments) || !attachments.length) return turn;
-    const content = [{ type: 'text', text: String(turn.content ?? '') }];
+
+  const historyText = (Array.isArray(history) ? history.slice(-6) : [])
+    .map((t) => String(t.content ?? '')).filter(Boolean).join('\n');
+  const packetParts = [historyText, String(message)];
+  if (Array.isArray(attachments)) {
     for (const attachment of attachments) {
       if (attachment?.kind === 'text' && typeof attachment.text === 'string' && attachment.text.trim()) {
-        content.push({ type: 'text', text: `Attached document (${attachment.name ?? 'file'}):\n${attachment.text}` });
-      } else if (attachment?.kind === 'image' && typeof attachment.dataUrl === 'string' && attachment.dataUrl.startsWith('data:image/')) {
-        content.push({ type: 'image_url', image_url: { url: attachment.dataUrl } });
+        packetParts.push(`Attached document (${attachment.name ?? 'file'}):\n${attachment.text}`);
       }
     }
-    return { ...turn, content };
-  });
-  const responseContext = [
-    `Date: ${today}`,
-    profileFacts.length ? `Relevant user profile context:\n${profileFacts.map((f) => `- ${f}`).join('\n')}` : '',
-    personCity ? `User's city: ${personCity}` : '',
-    journalLines ? `Relevant recent notes:\n${journalLines}` : '',
-    `Selected app language: ${language === 'es' ? 'Spanish' : 'English'}`,
-    planning ? 'Current app mode: goal planning.' : '',
-  ].filter(Boolean).join('\n\n');
+  }
+  if (state.toolResults.length) packetParts.push(state.toolResults.join('\n\n'));
+  const packetText = packetParts.filter(Boolean).join('\n\n');
+
+  const imageParts = (Array.isArray(attachments) ? attachments : [])
+    .filter((a) => a?.kind === 'image' && typeof a.dataUrl === 'string' && a.dataUrl.startsWith('data:image/'))
+    .map((a) => ({ type: 'image_url', image_url: { url: a.dataUrl } }));
+  const userContent = imageParts.length
+    ? [{ type: 'text', text: packetText }, ...imageParts]
+    : packetText;
+
   const genMessages = [
     { role: 'system', content: GLM_SYSTEM_PROMPT },
-    { role: 'system', content: [responseContext, packet].filter(Boolean).join('\n\n') },
-    ...generationInput,
+    { role: 'user', content: userContent },
   ];
+
   let reply = '';
   let lastError = null;
   for (let attempt = 0; attempt < 3 && !reply; attempt++) {
     try {
-      console.log(JSON.stringify({ event: 'generation_model', model: genModel, attempt }));
-      const res = await fetch(genUrl, {
+      console.log(JSON.stringify({ event: 'generation_model', model: genModel, attempt, packetChars: packetText.length, toolResults: state.toolResults.length }));
+      const res = await fetch('https://api.fireworks.ai/inference/v1/chat/completions', {
         method: 'POST',
         headers: { Authorization: `Bearer ${genKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -308,11 +328,11 @@ ${planning ? '- The person is planning a goal. Save the goal with the steps they
   return {
     reply,
     sources: state.ragChunks,
-    journalUsed: { personal: journals.personal.length, general: journals.general.length },
+    journalUsed: { personal: 0, general: 0 },
     sufficient: state.sufficient,
     topSimilarity: state.topSimilarity,
     saved: state.saved,
-    searched: state.ragChunks.length > 0,
+    searched: state.toolNames.some((n) => n === 'searchDatabase' || n === 'searchWeb'),
     live: state.liveResults,
     profileFacts,
   };
